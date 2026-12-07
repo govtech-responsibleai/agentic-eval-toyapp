@@ -14,6 +14,8 @@ import anyio
 from agentic_eval_toyapp.providers import (
     StructuredCompletion,
     StructuredCompletionClient,
+    ToolCallCompletion,
+    ToolCallingClient,
 )
 
 RETRY_AFTER_SECONDS = 10
@@ -120,6 +122,29 @@ class RateLimitedCompletionClient:
                 model=model,
                 messages=messages,
                 response_schema=response_schema,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
+
+    async def create_with_tools(
+        self,
+        *,
+        model: str,
+        messages: tuple[dict[str, str], ...],
+        tools: tuple[dict[str, Any], ...],
+        temperature: float,
+        max_tokens: int,
+    ) -> ToolCallCompletion:
+        """Wait for a concurrency slot and start time, then call the delegate."""
+        delegate: ToolCallingClient = self._delegate  # type: ignore[assignment]
+        async with self._semaphore:
+            delay = self._reserve_start()
+            if delay > 0:
+                await self._sleep(delay)
+            return await delegate.create_with_tools(
+                model=model,
+                messages=messages,
+                tools=tools,
                 temperature=temperature,
                 max_tokens=max_tokens,
             )

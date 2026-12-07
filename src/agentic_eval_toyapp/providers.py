@@ -52,6 +52,15 @@ class StructuredCompletion:
     diagnostics: CompletionDiagnostics
 
 
+@dataclass(frozen=True, slots=True)
+class ToolCallCompletion:
+    """One tool call plus safe metadata from the provider response."""
+
+    function_name: str
+    arguments: str
+    diagnostics: CompletionDiagnostics
+
+
 def unpack_completion(
     value: str | StructuredCompletion,
 ) -> tuple[str, CompletionDiagnostics | None]:
@@ -99,6 +108,22 @@ class StructuredCompletionClient(Protocol):
         max_tokens: int,
     ) -> str | StructuredCompletion:
         """Return text, optionally with provider-reported completion metadata."""
+        ...
+
+
+class ToolCallingClient(Protocol):
+    """Transport boundary for one OpenAI-compatible function-calling completion."""
+
+    async def create_with_tools(
+        self,
+        *,
+        model: str,
+        messages: tuple[dict[str, str], ...],
+        tools: tuple[dict[str, Any], ...],
+        temperature: float,
+        max_tokens: int,
+    ) -> ToolCallCompletion:
+        """Return exactly one tool call with parsed arguments."""
         ...
 
 
@@ -171,6 +196,54 @@ class OpenAICompatibleChatClient:
                 completion=diagnostics,
             )
         return StructuredCompletion(content=content, diagnostics=diagnostics)
+
+    async def create_with_tools(
+        self,
+        *,
+        model: str,
+        messages: tuple[dict[str, str], ...],
+        tools: tuple[dict[str, Any], ...],
+        temperature: float,
+        max_tokens: int,
+    ) -> ToolCallCompletion:
+        """Request one function-calling completion and return the first tool call."""
+        response: Any = await self._client.chat.completions.create(
+            model=model,
+            messages=list(messages),
+            tools=list(tools),
+            tool_choice="required",
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+        diagnostics = CompletionDiagnostics.from_response(response)
+        record_completion_usage(diagnostics)
+        if not response.choices:
+            raise GenerationProviderError(
+                "live model returned no choices",
+                code="empty_choices",
+                completion=diagnostics,
+            )
+        tool_calls = getattr(response.choices[0].message, "tool_calls", None)
+        if not tool_calls:
+            raise GenerationProviderError(
+                "live model returned no tool calls",
+                code="empty_tool_calls",
+                completion=diagnostics,
+            )
+        tool_call = tool_calls[0]
+        function_name: str = tool_call.function.name
+        arguments: str = tool_call.function.arguments
+        if not function_name or not arguments:
+            raise GenerationProviderError(
+                "live model returned a malformed tool call",
+                code="malformed_tool_call",
+                completion=diagnostics,
+            )
+        return ToolCallCompletion(
+            function_name=function_name,
+            arguments=arguments,
+            diagnostics=diagnostics,
+        )
 
 
 class _StructuredAgentAction(NullableOmittedAsNone):

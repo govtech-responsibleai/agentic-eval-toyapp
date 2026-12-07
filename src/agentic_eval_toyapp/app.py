@@ -225,7 +225,7 @@ def _build_completion_client(
     settings: AppSettings,
     *,
     instrument_with_langfuse: bool,
-) -> StructuredCompletionClient:
+) -> RateLimitedCompletionClient:
     """Build the one rate-limited client that every live agent call shares."""
     api_key, base_url = settings.require_openai_configuration()
     return RateLimitedCompletionClient(
@@ -362,13 +362,14 @@ def _build_coordinator_agent(
     settings: AppSettings, retrieval_limiter: CapacityLimiter
 ) -> CoordinatorAgent:
     """Construct the coordinator with RAG and report-analysis specialists."""
-    completion_client: StructuredCompletionClient | None = None
+    completion_client: RateLimitedCompletionClient | None = None
     if settings.generation_provider is GenerationProviderKind.DETERMINISTIC:
         provider = DeterministicCoordinatorGenerationProvider()
     else:
         api_key, base_url = settings.require_openai_configuration()
         # One client, so one pacing clock and one semaphore, serves the
-        # coordinator, the RAG specialist and the analysis specialist.
+        # coordinator (via create_with_tools), the RAG specialist and the
+        # analysis specialist (via create).
         completion_client = _build_completion_client(
             settings, instrument_with_langfuse=False
         )

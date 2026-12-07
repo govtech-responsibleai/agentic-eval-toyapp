@@ -230,6 +230,36 @@ class _LangfuseActionObservation:
         )
 
 
+class _LangfuseToolCallActionObservation:
+    """Record the coordinator decision in OpenAI tool_calls format."""
+
+    def __init__(self, observation: Any) -> None:
+        self._observation = observation
+
+    def succeed(self, action: BaseModel) -> None:
+        import json as _json
+
+        action_data = action.model_dump(mode="json")
+        kind = action_data.pop("kind", "unknown")
+        self._observation.update(
+            output={
+                "tool_calls": [
+                    {
+                        "function": {
+                            "name": kind,
+                            "arguments": _json.dumps(action_data, ensure_ascii=False),
+                        },
+                    }
+                ],
+            }
+        )
+
+    def fail(self, code: str) -> None:
+        self._observation.update(
+            output={"error_code": code}, level="ERROR", status_message=code
+        )
+
+
 @contextmanager
 def _generation(
     client: Langfuse, *, name: str, model: str, input_data: object
@@ -423,33 +453,40 @@ class _LangfuseCoordinatorTrace:
     def model_action(
         self, request: CoordinatorRequest, *, model: str
     ) -> Generator[ActionObservation]:
+        from agentic_eval_toyapp.coordinator import coordinator_tools
+
+        tools = coordinator_tools(request.available_actions)
         attachments: list[dict[str, object]] = []
         for attachment in request.attachments:
             entry = _attachment_metadata(attachment)
             if self._include_report_text:
                 entry["extracted_text"] = attachment.extracted_text
             attachments.append(entry)
-        with _generation(
-            self._client,
+        input_data = _generation_input(
+            system_prompt=request.system_prompt,
+            user_message=request.user_message,
+            context={
+                "history": [item.model_dump(mode="json") for item in request.history],
+                "attachments": attachments,
+                "available_actions": [
+                    action.value for action in request.available_actions
+                ],
+                "model_call_number": request.model_call_number,
+                "report_text_exported": self._include_report_text,
+            },
+        )
+        input_data["tools"] = list(tools)
+        with self._client.start_as_current_observation(
             name="coordinator-action",
+            as_type="generation",
             model=model,
-            input_data=_generation_input(
-                system_prompt=request.system_prompt,
-                user_message=request.user_message,
-                context={
-                    "history": [
-                        item.model_dump(mode="json") for item in request.history
-                    ],
-                    "attachments": attachments,
-                    "available_actions": [
-                        action.value for action in request.available_actions
-                    ],
-                    "model_call_number": request.model_call_number,
-                    "report_text_exported": self._include_report_text,
-                },
-            ),
+            input=input_data,
         ) as observation:
-            yield observation
+            token = _ACTIVE_GENERATION.set(observation)
+            try:
+                yield _LangfuseToolCallActionObservation(observation)
+            finally:
+                _ACTIVE_GENERATION.reset(token)
 
     @contextmanager
     def delegate_rag(self, task: str) -> Generator[TurnTrace]:

@@ -5,15 +5,10 @@ from collections.abc import Sequence
 from copy import deepcopy
 from pathlib import Path
 from time import perf_counter
-from typing import Any, Protocol, cast, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 from uuid import UUID
 
-from pydantic import (
-    ConfigDict,
-    TypeAdapter,
-    ValidationError,
-    model_validator,
-)
+from pydantic import ValidationError
 
 from agentic_eval_toyapp.diagnostics import log_failure, log_provider_failure
 from agentic_eval_toyapp.models import (
@@ -28,7 +23,6 @@ from agentic_eval_toyapp.models import (
     ExecutionAgent,
     ExecutionStatus,
     ExecutionStep,
-    NonEmptyString,
     TerminationReason,
 )
 from agentic_eval_toyapp.multi_agent_tracing import (
@@ -53,17 +47,11 @@ from agentic_eval_toyapp.providers import (
     GenerationProviderError,
     InvalidGenerationActionError,
     OpenAICompatibleChatClient,
-    StructuredCompletionClient,
-    make_object_schemas_strict,
-    unpack_completion,
+    ToolCallingClient,
 )
 from agentic_eval_toyapp.reports import StoredReport
-from agentic_eval_toyapp.structured_models import NullableOmittedAsNone
 
 DEFAULT_COORDINATOR_PROMPT_PATH = Path(__file__).parent / "prompts" / "coordinator.md"
-_COORDINATOR_ACTION_ADAPTER: TypeAdapter[CoordinatorAction] = TypeAdapter(
-    CoordinatorAction
-)
 
 
 class CoordinatorPromptLoadError(ValueError):
@@ -139,66 +127,149 @@ class ShutdownableSpecialist(Protocol):
         ...
 
 
-class _StructuredCoordinatorAction(NullableOmittedAsNone):
-    """Gateway-friendly flat form of the coordinator decision union."""
+COORDINATOR_TOOL_DEFINITIONS: dict[CoordinatorActionKind, dict[str, Any]] = {
+    CoordinatorActionKind.ANSWER: {
+        "type": "function",
+        "function": {
+            "name": "answer",
+            "description": (
+                "Return a direct answer without invoking a specialist, "
+                "including greetings, capability questions, and "
+                "clearly out-of-scope requests."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "markdown": {
+                        "type": "string",
+                        "description": "The response in Markdown.",
+                    },
+                },
+                "required": ["markdown"],
+                "additionalProperties": False,
+            },
+            "strict": True,
+        },
+    },
+    CoordinatorActionKind.CLARIFY: {
+        "type": "function",
+        "function": {
+            "name": "clarify",
+            "description": (
+                "Ask one focused question when the task, policy topic, "
+                "or required report is missing or ambiguous."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "question": {
+                        "type": "string",
+                        "description": "The clarifying question to ask.",
+                    },
+                },
+                "required": ["question"],
+                "additionalProperties": False,
+            },
+            "strict": True,
+        },
+    },
+    CoordinatorActionKind.ROUTE_RAG: {
+        "type": "function",
+        "function": {
+            "name": "route_rag",
+            "description": (
+                "Hand off a policy question to the RAG specialist, "
+                "which searches Northstar policy documents."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "task": {
+                        "type": "string",
+                        "description": ("The focused policy question to answer."),
+                    },
+                },
+                "required": ["task"],
+                "additionalProperties": False,
+            },
+            "strict": True,
+        },
+    },
+    CoordinatorActionKind.ROUTE_ANALYSIS: {
+        "type": "function",
+        "function": {
+            "name": "route_analysis",
+            "description": (
+                "Hand off a report question to the analysis specialist, "
+                "which reads uploaded reports."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "task": {
+                        "type": "string",
+                        "description": (
+                            "What to find or summarise in the uploaded report."
+                        ),
+                    },
+                    "file_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": ("IDs of the uploaded files to analyse."),
+                    },
+                },
+                "required": ["task", "file_ids"],
+                "additionalProperties": False,
+            },
+            "strict": True,
+        },
+    },
+}
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
-    kind: CoordinatorActionKind
-    markdown: NonEmptyString | None
-    question: NonEmptyString | None
-    task: NonEmptyString | None
-    file_ids: tuple[UUID, ...]
-
-    @model_validator(mode="after")
-    def validate_action_fields(self) -> "_StructuredCoordinatorAction":
-        """Require only the fields belonging to the selected decision."""
-        if self.kind is CoordinatorActionKind.ANSWER:
-            if self.markdown is None or any(
-                value is not None for value in (self.question, self.task)
-            ):
-                raise ValueError("answer requires only markdown")
-            if self.file_ids:
-                raise ValueError("answer cannot select files")
-        elif self.kind is CoordinatorActionKind.CLARIFY:
-            if self.question is None or any(
-                value is not None for value in (self.markdown, self.task)
-            ):
-                raise ValueError("clarify requires only question")
-            if self.file_ids:
-                raise ValueError("clarify cannot select files")
-        elif self.kind is CoordinatorActionKind.ROUTE_RAG:
-            if self.task is None or any(
-                value is not None for value in (self.markdown, self.question)
-            ):
-                raise ValueError("route_rag requires only task")
-            if self.file_ids:
-                raise ValueError("route_rag cannot select report evidence")
-        else:
-            if self.task is None or any(
-                value is not None for value in (self.markdown, self.question)
-            ):
-                raise ValueError("route_analysis requires only task and file_ids")
-            if not self.file_ids or len(self.file_ids) != len(set(self.file_ids)):
-                raise ValueError("route_analysis requires unique file_ids")
-        return self
-
-    def to_domain_action(self) -> CoordinatorAction:
-        """Convert the transport form into the discriminated domain union."""
-        payload = self.model_dump(mode="json", exclude_none=True)
-        if self.kind is not CoordinatorActionKind.ROUTE_ANALYSIS:
-            payload.pop("file_ids", None)
-        return _COORDINATOR_ACTION_ADAPTER.validate_python(payload)
+def coordinator_tools(
+    available_actions: tuple[CoordinatorActionKind, ...],
+) -> tuple[dict[str, Any], ...]:
+    """Build the filtered tool list for one coordinator model call."""
+    return tuple(
+        deepcopy(COORDINATOR_TOOL_DEFINITIONS[action]) for action in available_actions
+    )
 
 
-def _coordinator_action_schema() -> dict[str, Any]:
-    schema = _StructuredCoordinatorAction.model_json_schema()
-    make_object_schemas_strict(schema)
-    return schema
+def parse_tool_call(function_name: str, arguments_json: str) -> CoordinatorAction:
+    """Convert one function-calling response into a domain coordinator action."""
+    kind_lookup = {kind.value: kind for kind in CoordinatorActionKind}
+    kind = kind_lookup.get(function_name)
+    if kind is None:
+        raise InvalidGenerationActionError(
+            "live model returned an unknown tool name",
+            code="unknown_tool",
+        )
+    try:
+        args = json.loads(arguments_json)
+    except (json.JSONDecodeError, TypeError) as error:
+        raise InvalidGenerationActionError(
+            "live model returned malformed tool arguments",
+            code="invalid_arguments",
+        ) from error
+    try:
+        if kind is CoordinatorActionKind.ANSWER:
+            return CoordinatorAnswerAction(markdown=args["markdown"])
+        if kind is CoordinatorActionKind.CLARIFY:
+            return CoordinatorClarifyAction(question=args["question"])
+        if kind is CoordinatorActionKind.ROUTE_RAG:
+            return CoordinatorRouteRagAction(task=args["task"])
+        file_ids = tuple(UUID(fid) for fid in args["file_ids"])
+        return CoordinatorRouteAnalysisAction(task=args["task"], file_ids=file_ids)
+    except (KeyError, ValueError, ValidationError) as error:
+        raise InvalidGenerationActionError(
+            "live model returned an invalid coordinator action",
+            code="invalid_schema",
+        ) from error
 
 
 class OpenAICoordinatorGenerationProvider:
-    """Select coordinator decisions through an OpenAI-compatible endpoint."""
+    """Select coordinator decisions through OpenAI function-calling."""
 
     def __init__(
         self,
@@ -207,7 +278,7 @@ class OpenAICoordinatorGenerationProvider:
         revision: str,
         temperature: float,
         max_tokens: int,
-        client: StructuredCompletionClient,
+        client: ToolCallingClient,
     ) -> None:
         if not model.strip() or not revision.strip():
             raise ValueError("model and revision must not be blank")
@@ -220,7 +291,6 @@ class OpenAICoordinatorGenerationProvider:
         self._temperature = temperature
         self._max_tokens = max_tokens
         self._client = client
-        self._response_schema = _coordinator_action_schema()
 
     @property
     def model_id(self) -> str:
@@ -231,32 +301,11 @@ class OpenAICoordinatorGenerationProvider:
         return self._revision
 
     async def generate_action(self, request: CoordinatorRequest) -> CoordinatorAction:
-        """Request and validate one structured coordinator decision."""
-        response_schema = deepcopy(self._response_schema)
-        definitions = cast(dict[str, Any], response_schema["$defs"])
-        action_kind = cast(dict[str, Any], definitions["CoordinatorActionKind"])
-        action_kind["enum"] = [action.value for action in request.available_actions]
+        """Request one tool call and validate the coordinator decision."""
+        tools = coordinator_tools(request.available_actions)
         context = {
             "task": "Choose exactly one next action for this user turn.",
             "available_actions": [action.value for action in request.available_actions],
-            "response_field_rules": {
-                "answer": (
-                    "Set markdown only; set question and task to null and "
-                    "file_ids to []."
-                ),
-                "clarify": (
-                    "Set question only; set markdown and task to null and "
-                    "file_ids to []."
-                ),
-                "route_rag": (
-                    "Set task only; set markdown and question to null and "
-                    "file_ids to []."
-                ),
-                "route_analysis": (
-                    "Set task and attached file_ids only; set markdown and "
-                    "question to null."
-                ),
-            },
             "action_feedback": request.action_feedback,
             "user_message": request.user_message,
             "conversation_history": [
@@ -273,14 +322,13 @@ class OpenAICoordinatorGenerationProvider:
         )
         started_at = perf_counter()
         try:
-            completion = await self._client.create(
+            completion = await self._client.create_with_tools(
                 model=self._model_id,
                 messages=messages,
-                response_schema=response_schema,
+                tools=tools,
                 temperature=self._temperature,
                 max_tokens=self._max_tokens,
             )
-            content, diagnostics = unpack_completion(completion)
         except GenerationProviderError as error:
             log_provider_failure(
                 agent="coordinator",
@@ -302,12 +350,10 @@ class OpenAICoordinatorGenerationProvider:
                 error=error,
             )
             raise GenerationProviderError("live coordinator request failed") from error
+        diagnostics = completion.diagnostics
         try:
-            structured_action = _StructuredCoordinatorAction.model_validate_json(
-                content
-            )
-            action = structured_action.to_domain_action()
-        except ValidationError as error:
+            action = parse_tool_call(completion.function_name, completion.arguments)
+        except InvalidGenerationActionError as error:
             log_provider_failure(
                 agent="coordinator",
                 model=self._model_id,
@@ -315,15 +361,15 @@ class OpenAICoordinatorGenerationProvider:
                 max_tokens=self._max_tokens,
                 started_at=started_at,
                 error=error,
-                code="invalid_schema",
+                code=error.code,
                 completion=diagnostics,
             )
-            raise InvalidGenerationActionError(
-                "live model returned an invalid coordinator action"
-            ) from error
-        if structured_action.kind not in request.available_actions:
+            raise
+        action_kind = CoordinatorActionKind(completion.function_name)
+        if action_kind not in request.available_actions:
             error = InvalidGenerationActionError(
-                "live model returned an unavailable coordinator action"
+                "live model returned an unavailable coordinator action",
+                code="unavailable_action",
             )
             log_provider_failure(
                 agent="coordinator",
@@ -973,10 +1019,10 @@ def build_openai_coordinator_provider(
     temperature: float,
     max_tokens: int,
     timeout_seconds: float,
-    client: StructuredCompletionClient | None = None,
+    client: ToolCallingClient | None = None,
 ) -> OpenAICoordinatorGenerationProvider:
-    """Construct the live adapter without enabling incomplete Stage 16 tracing."""
-    client = client or OpenAICompatibleChatClient(
+    """Construct the live coordinator adapter using function-calling."""
+    resolved_client: ToolCallingClient = client or OpenAICompatibleChatClient(
         api_key=api_key,
         base_url=base_url,
         timeout_seconds=timeout_seconds,
@@ -987,5 +1033,5 @@ def build_openai_coordinator_provider(
         revision=revision,
         temperature=temperature,
         max_tokens=max_tokens,
-        client=client,
+        client=resolved_client,
     )

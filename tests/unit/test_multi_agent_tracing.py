@@ -312,9 +312,9 @@ async def test_failed_provider_attempt_is_a_classified_generation_not_a_second_r
     ]
     assert len(actions) == 2
     assert _updated(actions[0], "output") == [{"error_code": "provider_error"}]
-    assert (
-        cast(dict[str, object], _updated(actions[1], "output")[0])["kind"] == "answer"
-    )
+    output = cast(dict[str, object], _updated(actions[1], "output")[0])
+    tool_calls = cast(list[dict[str, object]], output["tool_calls"])
+    assert tool_calls[0]["function"]["name"] == "answer"  # type: ignore[index]
     assert "private malformed output" not in str(client.observations)
 
 
