@@ -305,11 +305,29 @@ class ControllerEvent(ApiModel):
 
 
 class AttachmentMediaType(StrEnum):
-    """Supported, explicitly validated report media types."""
+    """Supported, explicitly validated attachment media types.
+
+    Uploaded images are re-encoded before they are stored, so every stored image
+    is `JPEG`. The other image types name what an upload may declare.
+    """
 
     TEXT = "text/plain"
     MARKDOWN = "text/markdown"
     PDF = "application/pdf"
+    PNG = "image/png"
+    JPEG = "image/jpeg"
+    WEBP = "image/webp"
+    GIF = "image/gif"
+
+
+IMAGE_MEDIA_TYPES = frozenset(
+    {
+        AttachmentMediaType.PNG,
+        AttachmentMediaType.JPEG,
+        AttachmentMediaType.WEBP,
+        AttachmentMediaType.GIF,
+    }
+)
 
 
 class AttachmentUploadResponse(ApiModel):
@@ -322,6 +340,8 @@ class AttachmentUploadResponse(ApiModel):
     extracted_text_length: int = Field(gt=0)
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     page_count: int | None = Field(default=None, ge=1)
+    # The default keeps index entries stored before image uploads existed valid.
+    transcribed: bool = False
 
     @model_validator(mode="after")
     def validate_page_count(self) -> Self:
@@ -333,6 +353,16 @@ class AttachmentUploadResponse(ApiModel):
             and self.page_count is not None
         ):
             raise ValueError("non-PDF reports cannot declare page_count")
+        return self
+
+    @model_validator(mode="after")
+    def validate_transcribed_image(self) -> Self:
+        """Stored images are always re-encoded JPEGs whose text is a transcription."""
+        is_image = self.media_type in IMAGE_MEDIA_TYPES
+        if self.transcribed and self.media_type is not AttachmentMediaType.JPEG:
+            raise ValueError("only stored JPEG images can be transcribed")
+        if is_image and not self.transcribed:
+            raise ValueError("stored images must be transcribed")
         return self
 
 

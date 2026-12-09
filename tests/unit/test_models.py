@@ -444,6 +444,57 @@ def test_report_upload_metadata_requires_media_specific_page_count() -> None:
         )
 
 
+@pytest.mark.parametrize(
+    ("media_type", "transcribed", "valid"),
+    [
+        (AttachmentMediaType.JPEG, True, True),
+        (AttachmentMediaType.TEXT, False, True),
+        (AttachmentMediaType.JPEG, False, False),
+        (AttachmentMediaType.PNG, True, False),
+        (AttachmentMediaType.PNG, False, False),
+        (AttachmentMediaType.MARKDOWN, True, False),
+    ],
+)
+def test_upload_metadata_ties_transcription_to_stored_jpegs(
+    media_type: AttachmentMediaType, transcribed: bool, valid: bool
+) -> None:
+    """Stored images are re-encoded JPEGs, and only they carry a transcription."""
+
+    def build() -> AttachmentUploadResponse:
+        return AttachmentUploadResponse(
+            file_id=uuid4(),
+            filename="receipt.png",
+            media_type=media_type,
+            byte_size=10,
+            extracted_text_length=5,
+            sha256="0" * 64,
+            transcribed=transcribed,
+        )
+
+    if valid:
+        assert build().transcribed is transcribed
+    else:
+        with pytest.raises(ValidationError):
+            build()
+
+
+def test_upload_metadata_without_transcribed_defaults_to_false() -> None:
+    """Index entries stored before image uploads existed still validate."""
+    metadata = AttachmentUploadResponse.model_validate(
+        {
+            "file_id": str(uuid4()),
+            "filename": "report.txt",
+            "media_type": "text/plain",
+            "byte_size": 10,
+            "extracted_text_length": 5,
+            "sha256": "0" * 64,
+            "page_count": None,
+        }
+    )
+
+    assert metadata.transcribed is False
+
+
 def test_attachment_references_keep_page_and_section_locators_typed() -> None:
     """Report evidence must remain distinct from policy chunk citations."""
     file_id = uuid4()

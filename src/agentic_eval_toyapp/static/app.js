@@ -39,6 +39,7 @@ const uploadButton = document.querySelector("#upload-report-button");
 const reportUpload = document.querySelector("#report-upload");
 const uploadedFiles = document.querySelector("#uploaded-files");
 const uploadStatus = document.querySelector("#upload-status");
+const uploadWarning = document.querySelector("#upload-warning");
 const markdownRenderer = typeof window.markdownit === "function"
   ? window.markdownit({ html: false, linkify: true, breaks: false })
   : null;
@@ -116,6 +117,9 @@ function updateControls() {
   langfuseButton.hidden = langfuseSessionUrl() === null;
   const uploadUnavailable = unavailable || fileOperationInProgress || filesPanel.hidden;
   uploadControl.hidden = filesPanel.hidden;
+  // The warning is shown whenever uploading is possible, so nobody can upload
+  // without seeing it.
+  uploadWarning.hidden = filesPanel.hidden;
   uploadButton.disabled = uploadUnavailable;
   reportUpload.disabled = uploadUnavailable;
   for (const button of uploadedFiles.querySelectorAll("button")) {
@@ -228,7 +232,10 @@ function renderFiles() {
     const description = document.createElement("div");
     description.className = "uploaded-file-description";
     description.append(createTextElement("strong", file.filename));
-    description.append(createTextElement("span", `${Math.ceil(file.byte_size / 1024)} KB · ${file.media_type}`));
+    const origin = file.transcribed ? " · transcribed" : "";
+    description.append(
+      createTextElement("span", `${Math.ceil(file.byte_size / 1024)} KB · ${file.media_type}${origin}`),
+    );
     const controls = document.createElement("div");
     controls.className = "uploaded-file-controls";
     const select = createTextElement(
@@ -279,7 +286,8 @@ async function uploadFile() {
   }
   fileOperationInProgress = true;
   updateControls();
-  setUploadStatus(`Uploading ${file.name}…`);
+  const isImage = file.type.startsWith("image/");
+  setUploadStatus(isImage ? `Uploading and transcribing ${file.name}…` : `Uploading ${file.name}…`);
   const body = new FormData();
   body.append("file", file);
   try {

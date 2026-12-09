@@ -13,8 +13,9 @@ The application currently provides:
 - live OpenAI-compatible generation or an explicit deterministic provider;
 - bounded multi-turn sessions and reports with selectable in-memory or Redis
   storage;
-- session-scoped upload and validation for UTF-8 text, Markdown, and text-based
-  PDF reports;
+- session-scoped upload and validation for UTF-8 text, Markdown, text-based
+  PDF reports, and PNG, JPEG, WebP and GIF images that are transcribed once at
+  upload;
 - browser and programmatic API access;
 - optional Langfuse tracing for coordinator and standalone RAG turns,
   correlated by application session ID;
@@ -50,7 +51,9 @@ Assistant replies render sanitized Markdown; your messages remain literal
 text.
 
 In the default coordinator mode, use the paperclip beside **Send message** to
-upload a `.txt`, `.md`, or text-based `.pdf` report. The **Session file(s)** panel lists
+upload a `.txt`, `.md`, or text-based `.pdf` report, or a `.png`, `.jpg`,
+`.jpeg`, `.webp` or `.gif` image. An image is transcribed once when it is
+uploaded, and its transcription is used as its text. The **Session file(s)** panel lists
 uploaded reports; its `?` icon explains selection. Uploading stores the original
 bytes, metadata, and extracted text but does not contact an agent or send a
 message. Select one stored report to

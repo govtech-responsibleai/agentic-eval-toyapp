@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from io import BytesIO
 from pathlib import PurePath
 from threading import Lock
-from typing import Literal, Protocol, cast
+from typing import TYPE_CHECKING, Literal, Protocol, cast
 from uuid import UUID, uuid4
 
 import anyio
@@ -34,6 +34,12 @@ from agentic_eval_toyapp.session_memory import (
     report_footprint,
 )
 
+if TYPE_CHECKING:
+    # Both modules import this one for its exceptions, so importing them here
+    # at run time would be circular.
+    from agentic_eval_toyapp.images import NormalisedImage
+    from agentic_eval_toyapp.transcription import Transcription
+
 
 class UnsupportedReportTypeError(ValueError):
     """Raised when filename, media type, or file signature is unsupported."""
@@ -45,6 +51,14 @@ class ReportTooLargeError(ValueError):
 
 class ReportProcessingError(ValueError):
     """Raised when a supported report cannot yield safe usable text."""
+
+
+class ScannedPdfError(ReportProcessingError):
+    """Raised when a PDF has pages but none of them contains extractable text."""
+
+
+class AttachmentUnreadableError(ReportProcessingError):
+    """Raised when the model reports that an uploaded image cannot be read."""
 
 
 class ReportNotFoundError(LookupError):
@@ -87,6 +101,7 @@ class ProcessedReport:
     sha256: str
     page_count: int | None = None
     pages: tuple[ExtractedPage, ...] = ()
+    transcribed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,6 +176,20 @@ class ReportStore(Protocol):
         ...
 
 
+def sanitise_filename(filename: str) -> str:
+    """Return a display-only basename without accepting control characters."""
+    candidate = filename.replace("\\", "/").rsplit("/", maxsplit=1)[-1].strip()
+    if not candidate or len(candidate) > 255:
+        raise UnsupportedReportTypeError("filename is missing or too long")
+    if any(ord(character) < 32 for character in candidate):
+        raise UnsupportedReportTypeError("filename contains control characters")
+    return candidate
+
+
+def _normalise_text(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n").strip()
+
+
 class ReportProcessor:
     """Validate untrusted report bytes and deterministically extract text."""
 
@@ -182,17 +211,50 @@ class ReportProcessor:
         max_bytes: int,
         max_pdf_pages: int,
         max_extracted_characters: int,
+        max_image_bytes: int = 12 * 1024 * 1024,
     ) -> None:
-        if min(max_bytes, max_pdf_pages, max_extracted_characters) < 1:
+        if min(max_bytes, max_pdf_pages, max_extracted_characters, max_image_bytes) < 1:
             raise ValueError("report processing limits must be positive")
         self._max_bytes = max_bytes
         self._max_pdf_pages = max_pdf_pages
         self._max_extracted_characters = max_extracted_characters
+        self._max_image_bytes = max_image_bytes
 
     @property
     def max_bytes(self) -> int:
         """Return the maximum accepted raw upload size."""
         return self._max_bytes
+
+    @property
+    def max_image_bytes(self) -> int:
+        """Return the maximum accepted raw image upload size."""
+        return self._max_image_bytes
+
+    @property
+    def max_extracted_characters(self) -> int:
+        """Return the maximum length of extracted or transcribed text."""
+        return self._max_extracted_characters
+
+    def prepare_image(
+        self,
+        *,
+        filename: str,
+        media_type: str,
+        content: bytes,
+    ) -> "NormalisedImage":
+        """Validate and normalise one image before it is transcribed.
+
+        This only decodes and re-encodes; the model call happens afterwards,
+        outside the worker thread, so a slow call never holds a thread.
+        """
+        from agentic_eval_toyapp.images import normalise_image
+
+        safe_filename = self._safe_filename(filename)
+        if len(content) > self._max_image_bytes:
+            raise ReportTooLargeError("image exceeds the byte limit")
+        return normalise_image(
+            filename=safe_filename, media_type=media_type, content=content
+        )
 
     def process(
         self,
@@ -247,13 +309,7 @@ class ReportProcessor:
 
     @staticmethod
     def _safe_filename(filename: str) -> str:
-        """Return a display-only basename without accepting control characters."""
-        candidate = filename.replace("\\", "/").rsplit("/", maxsplit=1)[-1].strip()
-        if not candidate or len(candidate) > 255:
-            raise UnsupportedReportTypeError("filename is missing or too long")
-        if any(ord(character) < 32 for character in candidate):
-            raise UnsupportedReportTypeError("filename contains control characters")
-        return candidate
+        return sanitise_filename(filename)
 
     def _extract_utf8(self, content: bytes) -> str:
         try:
@@ -294,7 +350,7 @@ class ReportProcessor:
             raise ReportProcessingError("PDF could not be parsed") from error
 
         if not pages:
-            raise ReportProcessingError("PDF contains no extractable text")
+            raise ScannedPdfError("PDF contains no extractable text")
         text = "\n\n".join(page.text for page in pages)
         return text, page_count, tuple(pages)
 
@@ -308,7 +364,37 @@ class ReportProcessor:
 
     @staticmethod
     def _normalise_text(text: str) -> str:
-        return text.replace("\r\n", "\n").replace("\r", "\n").strip()
+        return _normalise_text(text)
+
+
+def processed_from_transcription(
+    *,
+    filename: str,
+    image: "NormalisedImage",
+    transcription: "Transcription",
+    max_extracted_characters: int,
+) -> ProcessedReport:
+    """Store a normalised image with its transcription as its extracted text.
+
+    An illegible image is refused rather than stored with blank text, because a
+    file without text would give the analysis nothing to work from.
+    """
+    if not transcription.legible:
+        raise AttachmentUnreadableError("image text could not be read")
+    text = _normalise_text(transcription.text)
+    if not text:
+        raise AttachmentUnreadableError("image text could not be read")
+    if len(text) > max_extracted_characters:
+        raise ReportTooLargeError("report exceeds the extracted-character limit")
+    return ProcessedReport(
+        filename=sanitise_filename(filename),
+        media_type=image.media_type,
+        byte_size=len(image.data),
+        original_bytes=image.data,
+        extracted_text=text,
+        sha256=hashlib.sha256(image.data).hexdigest(),
+        transcribed=True,
+    )
 
 
 def _stored_report_bytes(report: StoredReport) -> int:
@@ -410,6 +496,7 @@ class InMemoryReportStore:
                 extracted_text_length=len(report.extracted_text),
                 sha256=report.sha256,
                 page_count=report.page_count,
+                transcribed=report.transcribed,
             )
             stored = StoredReport(
                 metadata=metadata,
@@ -808,6 +895,7 @@ class RedisReportStore:
                 extracted_text_length=len(report.extracted_text),
                 sha256=report.sha256,
                 page_count=report.page_count,
+                transcribed=report.transcribed,
             )
             stored = StoredReport(
                 metadata=metadata,
@@ -1193,3 +1281,7 @@ class RedisReportStore:
                 raise ValueError("stored PDF text does not match its pages")
         elif pages:
             raise ValueError("stored non-PDF report contains pages")
+        # The metadata model already ties `transcribed` to JPEG. This checks
+        # that the stored bytes really are the JPEG the transcription came from.
+        if metadata.transcribed and not original_bytes.startswith(b"\xff\xd8\xff"):
+            raise ValueError("stored transcribed image is not a JPEG")

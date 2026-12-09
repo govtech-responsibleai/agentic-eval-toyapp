@@ -45,6 +45,9 @@ class CoordinatorAttachment(ApiModel):
     byte_size: int = Field(gt=0)
     extracted_text: NonEmptyString
     pages: tuple[CoordinatorAttachmentPage, ...] = ()
+    # Tells the model whether the text was read from the file itself or
+    # transcribed from an image by an earlier model call.
+    text_origin: Literal["extracted", "transcribed"] = "extracted"
 
 
 class CoordinatorAnswerAction(ApiModel):

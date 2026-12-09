@@ -143,14 +143,29 @@ def test_compact_file_panel_and_composer_upload_controls() -> None:
         'id="send-message"'
     )
     assert 'id="upload-control" class="tooltip-anchor" hidden' in composer
-    assert (
-        'id="report-upload" type="file" accept=".txt,.md,.pdf" hidden disabled'
-        in composer
-    )
+    assert 'id="report-upload" type="file"' in composer
     assert 'aria-describedby="upload-tooltip"' in composer
-    assert "Choose a .txt/.md/.pdf file to analyse" in composer
+    assert "Choose a text, Markdown, PDF or image file to analyse" in composer
     assert 'id="message-input"' in composer
     assert 'rows="2"' in composer
+
+
+def test_upload_accepts_images_and_shows_warning() -> None:
+    """Photos are accepted, and the page warns against uploading real documents."""
+    html: str = _build_client().get("/").text
+    composer = html.split('<form id="chat-form"', 1)[1].split("</form>", 1)[0]
+
+    accept = composer.split('id="report-upload"', 1)[1].split('accept="', 1)[1]
+    accept = accept.split('"', 1)[0]
+    assert ".txt,.md,.pdf" in accept
+    assert ".png,.jpg,.jpeg,.webp,.gif" in accept
+    warning = composer.split('id="upload-warning"', 1)[1].split("</p>", 1)[0]
+    assert (
+        "This is a demo. Don't upload real medical certificates or receipts. "
+        "Use the sample files or make up your own. "
+        "Everything you upload is recorded in traces."
+    ) in " ".join(warning.split())
+    assert composer.index('id="upload-control"') < composer.index('id="upload-warning"')
 
 
 def test_root_page_escapes_configuration_and_sets_browser_guards() -> None:

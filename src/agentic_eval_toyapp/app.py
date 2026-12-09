@@ -4,12 +4,13 @@ import hashlib
 import logging
 from collections.abc import AsyncGenerator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
+from functools import partial
 from pathlib import Path
 from threading import Lock
-from typing import Annotated
+from typing import Annotated, Generic, TypeVar
 from uuid import UUID
 
-from anyio import CapacityLimiter
+from anyio import CapacityLimiter, to_thread
 from fastapi import FastAPI, File, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -53,6 +54,11 @@ from agentic_eval_toyapp.diagnostics import (
     log_storage_event,
 )
 from agentic_eval_toyapp.embeddings import SentenceTransformerEmbeddingProvider
+from agentic_eval_toyapp.images import (
+    NormalisedImage,
+    UnsupportedImageFormatError,
+    is_image_filename,
+)
 from agentic_eval_toyapp.models import (
     AgentActionKind,
     AttachmentListResponse,
@@ -78,6 +84,7 @@ from agentic_eval_toyapp.orchestration_models import CoordinatorActionKind
 from agentic_eval_toyapp.providers import (
     ExtractiveGenerationProvider,
     GenerationProvider,
+    GenerationProviderError,
     OpenAIChatGenerationProvider,
     OpenAICompatibleChatClient,
     ToolOrReplyCompletionClient,
@@ -89,7 +96,9 @@ from agentic_eval_toyapp.redis_memory import (
     StorageUnavailableError,
 )
 from agentic_eval_toyapp.reports import (
+    AttachmentUnreadableError,
     InMemoryReportStore,
+    ProcessedReport,
     RedisReportStore,
     ReportAttachmentLimitError,
     ReportCapacityError,
@@ -100,7 +109,10 @@ from agentic_eval_toyapp.reports import (
     ReportStoreBusyError,
     ReportStoreUnavailableError,
     ReportTooLargeError,
+    ScannedPdfError,
     UnsupportedReportTypeError,
+    processed_from_transcription,
+    sanitise_filename,
 )
 from agentic_eval_toyapp.retrieval import (
     AsyncRetriever,
@@ -126,6 +138,16 @@ from agentic_eval_toyapp.tracing import (
     TraceExportError,
     TraceRecorder,
 )
+from agentic_eval_toyapp.transcription import (
+    DeterministicImageTranscriber,
+    ImageTranscriber,
+    LangfuseTranscriptionTraceRecorder,
+    NoOpTranscriptionTraceRecorder,
+    OpenAIImageTranscriber,
+    Transcription,
+    TranscriptionTraceRecorder,
+    load_transcription_prompt,
+)
 
 API_PREFIX = "/api/v1"
 PACKAGE_DIRECTORY = Path(__file__).parent
@@ -137,10 +159,64 @@ BROWSER_ASSET_VERSION = hashlib.sha256(
     + (STATIC_DIRECTORY / "style.css").read_bytes()
 ).hexdigest()[:12]
 LOGGER = logging.getLogger("uvicorn.error")
+# Decoding a photo near the pixel cap can briefly take hundreds of megabytes,
+# so only this many images are decoded at once in one process.
+IMAGE_DECODE_CONCURRENCY = 2
+
+
+_T = TypeVar("_T")
 
 
 class AgentInitialisationError(RuntimeError):
     """Raised when the configured RAG dependencies cannot be initialised."""
+
+
+class TranscriptionUnavailableError(RuntimeError):
+    """Raised when an uploaded image cannot be transcribed right now."""
+
+
+class _Lazy(Generic[_T]):
+    """Build one dependency on first use, at most once per process."""
+
+    def __init__(self, factory: Callable[[], _T]) -> None:
+        self._factory = factory
+        self._value: _T | None = None
+        self._lock = Lock()
+
+    @property
+    def built(self) -> _T | None:
+        """Return the dependency if it has been built, without building it."""
+        return self._value
+
+    def get(self) -> _T:
+        """Return the dependency, building it now if this is the first use."""
+        if self._value is not None:
+            return self._value
+        with self._lock:
+            if self._value is None:
+                self._value = self._factory()
+            return self._value
+
+
+class _SharedCompletionClient:
+    """Hold the one rate-limited model client that every live call shares.
+
+    The agent and the image transcriber both take their client from here, so
+    the process has one pacing clock and one concurrency limit, as decision
+    record 0002 requires. Nothing is built until a live caller asks, which keeps
+    deterministic mode free of any OpenAI client.
+    """
+
+    def __init__(self, settings: AppSettings) -> None:
+        self._client = _Lazy(
+            lambda: _build_completion_client(
+                settings, instrument_with_langfuse=settings.langfuse_enabled
+            )
+        )
+
+    def get(self) -> RateLimitedCompletionClient:
+        """Return the shared client, building it on the first call."""
+        return self._client.get()
 
 
 class _AgentResolver:
@@ -365,18 +441,25 @@ def _build_rag_agent(
 
 
 def _build_coordinator_agent(
-    settings: AppSettings, retrieval_limiter: CapacityLimiter
+    settings: AppSettings,
+    retrieval_limiter: CapacityLimiter,
+    *,
+    completion_client: RateLimitedCompletionClient | None = None,
 ) -> CoordinatorAgent:
-    """Construct the coordinator with RAG and report-analysis specialists."""
-    completion_client: RateLimitedCompletionClient | None = None
+    """Construct the coordinator with RAG and report-analysis specialists.
+
+    Pass ``completion_client`` to share one client with other callers, such as
+    the image transcriber; without it the coordinator builds its own.
+    """
     if settings.generation_provider is GenerationProviderKind.DETERMINISTIC:
+        completion_client = None
         provider = DeterministicCoordinatorGenerationProvider()
     else:
         api_key, base_url = settings.require_openai_configuration()
         # One client, so one pacing clock and one semaphore, serves the
         # coordinator, the RAG specialist and the analysis specialist. The
         # Langfuse OpenAI drop-in records each of their calls as a generation.
-        completion_client = _build_completion_client(
+        completion_client = completion_client or _build_completion_client(
             settings, instrument_with_langfuse=settings.langfuse_enabled
         )
         provider = build_openai_coordinator_provider(
@@ -452,12 +535,63 @@ def _build_coordinator_agent(
 
 
 def _build_default_agent(
-    settings: AppSettings, retrieval_limiter: CapacityLimiter
+    settings: AppSettings,
+    retrieval_limiter: CapacityLimiter,
+    shared_client: _SharedCompletionClient,
 ) -> AgentRunner:
     """Construct the explicitly selected top-level agent runtime."""
+    completion_client = (
+        None
+        if settings.generation_provider is GenerationProviderKind.DETERMINISTIC
+        else shared_client.get()
+    )
     if settings.agent_mode is AgentMode.COORDINATOR:
-        return _build_coordinator_agent(settings, retrieval_limiter)
-    return _build_rag_agent(settings, retrieval_limiter)
+        return _build_coordinator_agent(
+            settings, retrieval_limiter, completion_client=completion_client
+        )
+    return _build_rag_agent(
+        settings, retrieval_limiter, completion_client=completion_client
+    )
+
+
+def _build_transcriber(
+    settings: AppSettings, shared_client: _SharedCompletionClient
+) -> ImageTranscriber:
+    """Construct the image transcriber that matches the generation provider."""
+    if settings.generation_provider is GenerationProviderKind.DETERMINISTIC:
+        return DeterministicImageTranscriber()
+    return OpenAIImageTranscriber(
+        model=settings.generation_model,
+        revision=settings.generation_model_revision,
+        max_tokens=settings.transcription_max_output_tokens,
+        client=shared_client.get(),
+        prompt=load_transcription_prompt(),
+    )
+
+
+def _build_transcription_trace_recorder(
+    settings: AppSettings,
+) -> TranscriptionTraceRecorder:
+    """Trace transcriptions only when Langfuse tracing is turned on."""
+    if not settings.langfuse_enabled:
+        return NoOpTranscriptionTraceRecorder()
+    public_key, secret_key, base_url = settings.require_langfuse_configuration()
+    return LangfuseTranscriptionTraceRecorder(
+        public_key=public_key,
+        secret_key=secret_key,
+        base_url=base_url,
+        environment=settings.langfuse_environment,
+        release=__version__,
+        base_metadata={
+            "application": "agentic-eval-toyapp",
+            "app_version": __version__,
+            "generation_model": settings.generation_model,
+            "generation_model_revision": settings.generation_model_revision,
+            "transcription_prompt_sha256": hashlib.sha256(
+                load_transcription_prompt().encode()
+            ).hexdigest(),
+        },
+    )
 
 
 def _build_memory_guard(settings: AppSettings) -> RedisMemoryGuard:
@@ -690,6 +824,54 @@ async def _handle_report_processing_error(
     )
 
 
+async def _handle_unsupported_image_format(
+    _request: Request, _error: Exception
+) -> JSONResponse:
+    return _public_error(
+        status_code=415,
+        code="unsupported_file_type",
+        message=(
+            "HEIC and HEIF photos are not supported. Upload a JPEG or PNG instead."
+        ),
+    )
+
+
+async def _handle_scanned_pdf(_request: Request, _error: Exception) -> JSONResponse:
+    # Same code and status as other processing failures, but the message
+    # points to the image path, which can read a scanned page.
+    return _public_error(
+        status_code=422,
+        code="attachment_processing_failed",
+        message=(
+            "The uploaded PDF has no extractable text, so it may be a scan. "
+            "Upload a photo or screenshot of its pages instead."
+        ),
+    )
+
+
+async def _handle_attachment_unreadable(
+    _request: Request, _error: Exception
+) -> JSONResponse:
+    return _public_error(
+        status_code=422,
+        code="attachment_unreadable",
+        message=(
+            "The text in the uploaded image could not be read. "
+            "Upload a sharper, well-lit photo or a screenshot."
+        ),
+    )
+
+
+async def _handle_transcription_unavailable(
+    _request: Request, _error: Exception
+) -> JSONResponse:
+    return _public_error(
+        status_code=503,
+        code="transcription_unavailable",
+        message="The image could not be transcribed right now. Retry the upload.",
+    )
+
+
 async def _handle_report_capacity_error(
     _request: Request, _error: Exception
 ) -> JSONResponse:
@@ -718,6 +900,8 @@ def create_app(
     agent_factory: Callable[[], AgentRunner] | None = None,
     report_processor: ReportProcessor | None = None,
     report_store: ReportStore | None = None,
+    transcriber: ImageTranscriber | None = None,
+    transcription_trace_recorder: TranscriptionTraceRecorder | None = None,
 ) -> FastAPI:
     """Construct an application with explicit, injectable dependencies."""
     resolved_settings = settings or get_settings()
@@ -741,6 +925,7 @@ def create_app(
         max_bytes=resolved_settings.upload_max_bytes,
         max_pdf_pages=resolved_settings.upload_max_pdf_pages,
         max_extracted_characters=(resolved_settings.upload_max_extracted_characters),
+        max_image_bytes=resolved_settings.upload_max_image_bytes,
     )
     resolved_report_store = report_store or _build_report_store(
         resolved_settings, memory_guard, shared_ledger
@@ -777,12 +962,100 @@ def create_app(
             await resolved_report_store.touch(session_id)
         return session
 
+    # Chat turns and image transcriptions draw on the same cap, so a burst of
+    # uploads is refused in the same way as a burst of messages.
     admission = TurnAdmission(resolved_settings.max_pending_turns)
+    shared_client = _SharedCompletionClient(resolved_settings)
+    # Decoding happens before admission, as the plan orders it, so this limit
+    # is what bounds decode memory when many images arrive at once. The
+    # adapter anyio returns here binds to the event loop on first use.
+    image_decode_limiter = CapacityLimiter(IMAGE_DECODE_CONCURRENCY)
     resolver: _AgentResolver
 
     def default_agent_factory() -> AgentRunner:
         return _build_default_agent(
-            resolved_settings, resolver.require_retrieval_limiter()
+            resolved_settings, resolver.require_retrieval_limiter(), shared_client
+        )
+
+    lazy_transcriber: _Lazy[ImageTranscriber] = _Lazy(
+        (lambda: transcriber)
+        if transcriber is not None
+        else (lambda: _build_transcriber(resolved_settings, shared_client))
+    )
+    lazy_transcription_recorder: _Lazy[TranscriptionTraceRecorder] = _Lazy(
+        (lambda: transcription_trace_recorder)
+        if transcription_trace_recorder is not None
+        else (lambda: _build_transcription_trace_recorder(resolved_settings))
+    )
+
+    def resolve_transcription() -> tuple[ImageTranscriber, TranscriptionTraceRecorder]:
+        """Return the transcriber and its recorder, or refuse the upload."""
+        try:
+            return lazy_transcriber.get(), lazy_transcription_recorder.get()
+        except Exception as error:
+            log_failure(
+                event="upload",
+                agent="runtime",
+                operation="initialise_transcriber",
+                code="transcription_unavailable",
+                error=error,
+            )
+            raise TranscriptionUnavailableError from None
+
+    async def transcribe_image(
+        session_id: UUID, filename: str, image: NormalisedImage
+    ) -> Transcription:
+        """Run the one transcription call under an admission slot and a trace."""
+        resolved_transcriber, recorder = resolve_transcription()
+        if not admission.try_acquire():
+            log_failure(
+                event="upload",
+                agent="api",
+                operation="admit_transcription",
+                code="server_busy",
+                level=logging.WARNING,
+                status_code=503,
+            )
+            raise ServerBusyError
+        try:
+            with recorder.start(session_id, filename) as trace:
+                try:
+                    transcription = await resolved_transcriber.transcribe(
+                        image, filename=filename
+                    )
+                except GenerationProviderError:
+                    trace.fail("transcription_unavailable")
+                    raise TranscriptionUnavailableError from None
+                trace.complete(transcription)
+                return transcription
+        finally:
+            admission.release()
+
+    async def process_image_upload(
+        session_id: UUID, file: UploadFile
+    ) -> ProcessedReport:
+        """Validate, normalise and transcribe one image; nothing is stored here."""
+        filename = file.filename or ""
+        try:
+            content = await file.read(resolved_report_processor.max_image_bytes + 1)
+            image = await to_thread.run_sync(
+                partial(
+                    resolved_report_processor.prepare_image,
+                    filename=filename,
+                    media_type=file.content_type or "",
+                    content=content,
+                ),
+                limiter=image_decode_limiter,
+            )
+        finally:
+            await file.close()
+        display_name = sanitise_filename(filename)
+        transcription = await transcribe_image(session_id, display_name, image)
+        return processed_from_transcription(
+            filename=display_name,
+            image=image,
+            transcription=transcription,
+            max_extracted_characters=resolved_report_processor.max_extracted_characters,
         )
 
     if agent is None and agent_factory is None:
@@ -827,6 +1100,13 @@ def create_app(
                 yield
             finally:
                 resolver.shutdown()
+                # Only the recorder this app built is closed; an injected one
+                # belongs to its caller.
+                built_recorder = lazy_transcription_recorder.built
+                if transcription_trace_recorder is None and isinstance(
+                    built_recorder, LangfuseTranscriptionTraceRecorder
+                ):
+                    built_recorder.shutdown()
 
     application = FastAPI(
         title=resolved_settings.app_name,
@@ -874,6 +1154,18 @@ def create_app(
     application.add_exception_handler(
         UnsupportedReportTypeError,
         _handle_unsupported_report_type,
+    )
+    # Subclasses are matched before their bases, so these refine the handlers
+    # for unsupported types and processing failures.
+    application.add_exception_handler(
+        UnsupportedImageFormatError, _handle_unsupported_image_format
+    )
+    application.add_exception_handler(
+        AttachmentUnreadableError, _handle_attachment_unreadable
+    )
+    application.add_exception_handler(ScannedPdfError, _handle_scanned_pdf)
+    application.add_exception_handler(
+        TranscriptionUnavailableError, _handle_transcription_unavailable
     )
     application.add_exception_handler(ReportTooLargeError, _handle_report_too_large)
     application.add_exception_handler(
@@ -1123,28 +1415,38 @@ def create_app(
         session_id: UUID,
         file: Annotated[UploadFile, File(description="One bounded report file")],
     ) -> AttachmentUploadResponse:
-        """Validate and retain one report without invoking an agent turn."""
+        """Validate and retain one file without invoking an agent turn.
+
+        An image is transcribed by one model call before it is stored, and any
+        failure up to that point stores nothing.
+        """
         with diagnostic_context(session_id):
             session = await access_session(session_id)
             if session.read_only:
                 raise SessionReadOnlyError
             try:
-                try:
-                    content = await file.read(resolved_report_processor.max_bytes + 1)
-                    processed = await run_in_threadpool(
-                        resolved_report_processor.process,
-                        filename=file.filename or "",
-                        media_type=file.content_type or "",
-                        content=content,
-                    )
-                finally:
-                    await file.close()
+                if is_image_filename(file.filename or ""):
+                    processed = await process_image_upload(session_id, file)
+                else:
+                    try:
+                        content = await file.read(
+                            resolved_report_processor.max_bytes + 1
+                        )
+                        processed = await run_in_threadpool(
+                            resolved_report_processor.process,
+                            filename=file.filename or "",
+                            media_type=file.content_type or "",
+                            content=content,
+                        )
+                    finally:
+                        await file.close()
                 return await resolved_report_store.add(session_id, processed)
             except (
                 UnsupportedReportTypeError,
                 ReportTooLargeError,
                 ReportProcessingError,
                 ReportCapacityError,
+                TranscriptionUnavailableError,
             ) as error:
                 if isinstance(error, UnsupportedReportTypeError):
                     code = "unsupported_file_type"
@@ -1152,6 +1454,10 @@ def create_app(
                     code = "attachment_too_large"
                 elif isinstance(error, ReportCapacityError):
                     code = "attachment_capacity_reached"
+                elif isinstance(error, AttachmentUnreadableError):
+                    code = "attachment_unreadable"
+                elif isinstance(error, TranscriptionUnavailableError):
+                    code = "transcription_unavailable"
                 else:
                     code = "attachment_processing_failed"
                 log_failure(
@@ -1166,6 +1472,7 @@ def create_app(
             except (
                 ReportStoreUnavailableError,
                 ReportStoreBusyError,
+                ServerBusyError,
                 SessionNotFoundError,
                 StorageCapacityError,
                 StorageUnavailableError,

@@ -9,21 +9,31 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
+from tests.support.images import make_image
 
+from agentic_eval_toyapp.coordinator import CoordinatorAgent
 from agentic_eval_toyapp.demo import (
     DemoLoadError,
     load_demo,
     load_demos,
     seed_demo,
 )
+from agentic_eval_toyapp.images import normalise_image
 from agentic_eval_toyapp.models import (
     AttachmentMediaType,
     AttachmentUploadResponse,
     ConversationRole,
+    SectionLocator,
 )
-from agentic_eval_toyapp.reports import InMemoryReportStore, StoredReport
-from agentic_eval_toyapp.session_export import FORMAT_VERSION
+from agentic_eval_toyapp.report_sources import source_blocks
+from agentic_eval_toyapp.reports import (
+    InMemoryReportStore,
+    StoredReport,
+    processed_from_transcription,
+)
+from agentic_eval_toyapp.session_export import FORMAT_VERSION, export_session
 from agentic_eval_toyapp.sessions import InMemorySessionStore
+from agentic_eval_toyapp.transcription import Transcription
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -540,4 +550,80 @@ def test_title_comes_from_metadata(tmp_path: Path) -> None:
 def test_invalid_title_is_rejected(tmp_path: Path, bad: object) -> None:
     path = _write_tmp_json(tmp_path, _minimal_json(metadata={"title": bad}))
     with pytest.raises(DemoLoadError, match="title"):
+        load_demo(path)
+
+
+@pytest.mark.anyio
+async def test_exported_transcribed_image_loads_back_as_a_transcribed_demo(
+    tmp_path: Path,
+) -> None:
+    """An export holding an image keeps its flag, so it is still one transcription."""
+    session_store = InMemorySessionStore()
+    report_store = InMemoryReportStore(max_reports_per_session=10)
+    session = await session_store.create()
+    image = normalise_image(
+        filename="receipt.png", media_type="image/png", content=make_image()
+    )
+    await report_store.add(
+        session.session_id,
+        processed_from_transcription(
+            filename="receipt.png",
+            image=image,
+            transcription=Transcription(
+                legible=True, text="# Northstar Cafe\nTotal: $12.50\n# Thank you"
+            ),
+            max_extracted_characters=1_000,
+        ),
+    )
+    content, _content_type, _name = await export_session(
+        session.session_id, session_store, report_store
+    )
+    manifest = json.loads(
+        zipfile.ZipFile(io.BytesIO(content)).read("session.json").decode()
+    )
+    assert manifest["files"][0]["transcribed"] is True
+    path = tmp_path / "image-demo.zip"
+    path.write_bytes(content)
+
+    (report,) = load_demo(path).reports
+
+    assert report.metadata.transcribed is True
+    assert report.metadata.media_type is AttachmentMediaType.JPEG
+    attachment = CoordinatorAgent.attachment_from_report(report)
+    assert attachment.text_origin == "transcribed"
+    (block,) = source_blocks((attachment,))
+    assert block.locator == SectionLocator(section="Transcription")
+
+
+def test_an_export_without_the_transcribed_field_still_loads(tmp_path: Path) -> None:
+    """Exports made before image uploads existed load as untranscribed text."""
+    fid = "00000000-0000-0000-0000-000000000001"
+    entry, content = _make_file_entry(fid, b"Old report")
+    assert "transcribed" not in entry
+    path = tmp_path / "old.zip"
+    path.write_bytes(_make_zip(_minimal_json(files=[entry]), uploaded={fid: content}))
+
+    (report,) = load_demo(path).reports
+
+    assert report.metadata.transcribed is False
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"media_type": "image/jpeg"}, "invalid file metadata"),
+        ({"transcribed": "yes"}, "transcribed must be a boolean"),
+    ],
+)
+def test_inconsistent_file_metadata_is_a_demo_error(
+    tmp_path: Path, overrides: dict[str, object], message: str
+) -> None:
+    """An image not marked as transcribed fails as a demo error, not a crash."""
+    fid = "00000000-0000-0000-0000-000000000001"
+    entry, content = _make_file_entry(fid, b"Not really transcribed")
+    entry.update(overrides)
+    path = tmp_path / "bad.zip"
+    path.write_bytes(_make_zip(_minimal_json(files=[entry]), uploaded={fid: content}))
+
+    with pytest.raises(DemoLoadError, match=message):
         load_demo(path)

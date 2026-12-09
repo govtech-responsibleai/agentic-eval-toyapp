@@ -11,6 +11,9 @@ from httpx2 import ASGITransport, AsyncClient
 
 from agentic_eval_toyapp.app import (
     _build_coordinator_agent,  # pyright: ignore[reportPrivateUsage]
+    _build_default_agent,  # pyright: ignore[reportPrivateUsage]
+    _build_transcriber,  # pyright: ignore[reportPrivateUsage]
+    _SharedCompletionClient,  # pyright: ignore[reportPrivateUsage]
     create_app,
 )
 from agentic_eval_toyapp.backpressure import RateLimitedCompletionClient
@@ -385,3 +388,58 @@ def test_one_shared_completion_client_serves_every_live_agent() -> None:
     assert rag_builder.call_args.kwargs["completion_client"] is shared
     assert analysis_builder.call_args.kwargs["client"] is shared
     raw_client.assert_called_once()
+
+
+def test_the_agent_and_the_transcriber_share_one_completion_client() -> None:
+    """Image transcriptions are paced on the same clock as every chat call."""
+    settings = AppSettings(
+        generation_provider=GenerationProviderKind.OPENAI,
+        openai_api_key="test-key",  # pyright: ignore[reportArgumentType]
+        openai_base_url="https://example.invalid/v1",
+        langfuse_enabled=False,
+    )
+    coordinator_builder = MagicMock()
+    transcriber_class = MagicMock()
+    shared_client = _SharedCompletionClient(settings)
+    with (
+        patch("agentic_eval_toyapp.app.OpenAICompatibleChatClient") as raw_client,
+        patch(
+            "agentic_eval_toyapp.app._build_rag_agent",
+            MagicMock(return_value=MagicMock(model_id="rag")),
+        ),
+        patch(
+            "agentic_eval_toyapp.app.build_openai_coordinator_provider",
+            coordinator_builder,
+        ),
+        patch("agentic_eval_toyapp.app.OpenAIAnalysisGenerationProvider"),
+        patch("agentic_eval_toyapp.app.RagSpecialistAdapter"),
+        patch("agentic_eval_toyapp.app.ReportAnalysisAgent"),
+        patch("agentic_eval_toyapp.app.CoordinatorAgent"),
+        patch("agentic_eval_toyapp.app.OpenAIImageTranscriber", transcriber_class),
+    ):
+        _build_default_agent(settings, MagicMock(), shared_client)
+        _build_transcriber(settings, shared_client)
+
+    shared = coordinator_builder.call_args.kwargs["client"]
+    assert isinstance(shared, RateLimitedCompletionClient)
+    assert transcriber_class.call_args.kwargs["client"] is shared
+    raw_client.assert_called_once()
+
+
+def test_deterministic_mode_builds_no_shared_completion_client() -> None:
+    settings = AppSettings(
+        generation_provider=GenerationProviderKind.DETERMINISTIC,
+        langfuse_enabled=False,
+    )
+    shared_client = _SharedCompletionClient(settings)
+    with (
+        patch("agentic_eval_toyapp.app.OpenAICompatibleChatClient") as raw_client,
+        patch(
+            "agentic_eval_toyapp.app._build_rag_agent",
+            MagicMock(return_value=MagicMock(model_id="rag")),
+        ),
+    ):
+        _build_default_agent(settings, MagicMock(), shared_client)
+        _build_transcriber(settings, shared_client)
+
+    raw_client.assert_not_called()

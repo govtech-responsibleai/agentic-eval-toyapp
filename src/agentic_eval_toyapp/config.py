@@ -77,6 +77,7 @@ class AppSettings(BaseSettings):
     agent_mode: AgentMode = AgentMode.COORDINATOR
     coordinator_max_model_calls: int = Field(default=2, ge=1, le=4)
     analysis_max_output_tokens: int = Field(default=16_384, ge=1, le=16_384)
+    transcription_max_output_tokens: int = Field(default=2_048, ge=256, le=8_192)
     generation_provider: GenerationProviderKind = GenerationProviderKind.OPENAI
     generation_model: str = "gpt-5.6-luna"
     generation_model_revision: str = "provider-managed"
@@ -130,6 +131,9 @@ class AppSettings(BaseSettings):
         le=60.0,
     )
     upload_max_bytes: int = Field(default=5 * 1024 * 1024, ge=1, le=50 * 1024 * 1024)
+    upload_max_image_bytes: int = Field(
+        default=12 * 1024 * 1024, ge=1, le=25 * 1024 * 1024
+    )
     upload_max_pdf_pages: int = Field(default=50, ge=1, le=1_000)
     upload_max_extracted_characters: int = Field(
         default=100_000,

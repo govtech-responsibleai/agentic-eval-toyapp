@@ -858,6 +858,7 @@ class CoordinatorAgent:
                 )
                 for page in report.pages
             ),
+            text_origin="transcribed" if report.metadata.transcribed else "extracted",
         )
 
     @staticmethod

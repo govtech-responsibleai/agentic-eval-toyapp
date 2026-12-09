@@ -152,10 +152,35 @@ class ToolOrReplyCompletionClient(StructuredCompletionClient, Protocol):
         ...
 
 
+class ImageCompletionClient(Protocol):
+    """Transport for one completion whose user message carries an image."""
+
+    async def create_from_image(
+        self,
+        *,
+        model: str,
+        system_prompt: str,
+        instruction: str,
+        image_data_url: str,
+        response_schema: dict[str, Any] | None,
+        observation_name: str,
+        temperature: float,
+        max_tokens: int,
+    ) -> StructuredCompletion:
+        """Send one image with a text instruction and return the model's reply.
+
+        Without ``response_schema`` the request asks for plain text.
+        """
+        ...
+
+
 class ChatCompletionClient(
-    ToolCallingCompletionClient, ToolOrReplyCompletionClient, Protocol
+    ToolCallingCompletionClient,
+    ToolOrReplyCompletionClient,
+    ImageCompletionClient,
+    Protocol,
 ):
-    """Transport offering every call shape the coordinator and specialists use."""
+    """Transport offering every call shape the agents and the transcriber use."""
 
 
 def _structured_content(response: Any, diagnostics: CompletionDiagnostics) -> str:
@@ -194,11 +219,13 @@ def _single_tool_call(
     return ToolCallCompletion(name=name, arguments=arguments, diagnostics=diagnostics)
 
 
-def _response_format(response_schema: dict[str, Any]) -> dict[str, object]:
+def _response_format(
+    response_schema: dict[str, Any], *, name: str = "agent_action"
+) -> dict[str, object]:
     return {
         "type": "json_schema",
         "json_schema": {
-            "name": "agent_action",
+            "name": name,
             "schema": response_schema,
             "strict": True,
         },
@@ -351,6 +378,60 @@ class OpenAICompatibleChatClient:
         tool_calls: Any = response.choices[0].message.tool_calls or ()
         if tool_calls:
             return _single_tool_call(tool_calls, diagnostics)
+        content = _structured_content(response, diagnostics)
+        return StructuredCompletion(content=content, diagnostics=diagnostics)
+
+    async def create_from_image(
+        self,
+        *,
+        model: str,
+        system_prompt: str,
+        instruction: str,
+        image_data_url: str,
+        response_schema: dict[str, Any] | None,
+        observation_name: str,
+        temperature: float,
+        max_tokens: int,
+    ) -> StructuredCompletion:
+        """Send a text part and a high-detail image part in one user message."""
+        # High detail makes the model read small print, such as the dates and
+        # amounts on a receipt, instead of a downscaled thumbnail.
+        user_content: list[dict[str, object]] = [
+            {"type": "text", "text": instruction},
+            {
+                "type": "image_url",
+                "image_url": {"url": image_data_url, "detail": "high"},
+            },
+        ]
+        format_arguments: dict[str, object] = (
+            {}
+            if response_schema is None
+            else {
+                "response_format": _response_format(
+                    response_schema, name="transcription"
+                )
+            }
+        )
+        response: Any = await self._client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_content},
+            ],
+            temperature=temperature,
+            max_tokens=max_tokens,
+            **format_arguments,
+            **self._tracing_arguments(
+                observation_name, operation="image_transcription"
+            ),
+        )
+        diagnostics = CompletionDiagnostics.from_response(response)
+        if not response.choices:
+            raise GenerationProviderError(
+                "live model returned no choices",
+                code="empty_choices",
+                completion=diagnostics,
+            )
         content = _structured_content(response, diagnostics)
         return StructuredCompletion(content=content, diagnostics=diagnostics)
 

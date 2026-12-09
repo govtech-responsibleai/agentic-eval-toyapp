@@ -32,6 +32,16 @@ def _source_sections(attachment: CoordinatorAttachment) -> tuple[SourceBlock, ..
             for page in attachment.pages
             if page.text.strip()
         )
+    if attachment.text_origin == "transcribed":
+        # A transcription has no headings of its own to split on, so the whole
+        # text is one section with a fixed name the analysis can cite.
+        return (
+            SourceBlock(
+                file_id=attachment.file_id,
+                locator=SectionLocator(section="Transcription"),
+                text=attachment.extracted_text,
+            ),
+        )
     if attachment.media_type is AttachmentMediaType.TEXT:
         return (
             SourceBlock(

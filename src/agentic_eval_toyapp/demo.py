@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import cast
 from uuid import UUID
 
+from pydantic import ValidationError
+
 from agentic_eval_toyapp.models import (
     AttachmentMediaType,
     AttachmentUploadResponse,
@@ -359,6 +361,12 @@ def _validate_and_build_report(
             raise DemoLoadError(f"file {index}: page_count must be an integer or null")
         page_count = raw_page_count
 
+    # Exports made before image uploads existed have no `transcribed` field,
+    # and none of their files were transcribed.
+    raw_transcribed = entry.get("transcribed", False)
+    if not isinstance(raw_transcribed, bool):
+        raise DemoLoadError(f"file {index}: transcribed must be a boolean")
+
     # Build pages
     raw_pages = entry.get("pages", [])
     if not isinstance(raw_pages, list):
@@ -400,15 +408,22 @@ def _validate_and_build_report(
             f"(declared {raw_sha256}, actual {actual_hash})"
         )
 
-    metadata = AttachmentUploadResponse(
-        file_id=file_id,
-        filename=filename,
-        media_type=media_type,
-        byte_size=raw_byte_size,
-        extracted_text_length=raw_etl,
-        sha256=raw_sha256,
-        page_count=page_count,
-    )
+    # The app loads demos while it is being built, so an inconsistent entry
+    # must fail as a demo error that names the file rather than as a bare
+    # validation error.
+    try:
+        metadata = AttachmentUploadResponse(
+            file_id=file_id,
+            filename=filename,
+            media_type=media_type,
+            byte_size=raw_byte_size,
+            extracted_text_length=raw_etl,
+            sha256=raw_sha256,
+            page_count=page_count,
+            transcribed=raw_transcribed,
+        )
+    except ValidationError as error:
+        raise DemoLoadError(f"file {index}: invalid file metadata: {error}") from error
 
     return StoredReport(
         metadata=metadata,

@@ -168,15 +168,20 @@
                     </svg>
                   </button>
                   <span id="upload-tooltip" class="tooltip-bubble upload-tooltip" role="tooltip">
-                    Choose a .txt/.md/.pdf file to analyse
+                    Choose a text, Markdown, PDF or image file to analyse
                   </span>
                 </span>
-                <input id="report-upload" type="file" accept=".txt,.md,.pdf" hidden disabled>
+                <input id="report-upload" type="file" accept=".txt,.md,.pdf,.png,.jpg,.jpeg,.webp,.gif" hidden disabled>
                 <button id="send-message" class="primary-button" type="submit" disabled>
                   Send message
                 </button>
               </div>
             </div>
+            <p id="upload-warning" class="upload-warning" hidden>
+              This is a demo. Don't upload real medical certificates or receipts.
+              Use the sample files or make up your own. Everything you upload is
+              recorded in traces.
+            </p>
           </div>
         </form>
       </section>

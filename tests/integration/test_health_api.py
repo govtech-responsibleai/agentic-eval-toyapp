@@ -486,7 +486,9 @@ def test_lifespan_binds_a_single_slot_limiter_to_the_default_factory() -> None:
     """TestClient runs the lifespan, so the default factory sees one bound slot."""
     seen: list[CapacityLimiter] = []
 
-    def fake_build(_settings: AppSettings, limiter: CapacityLimiter) -> AgentRunner:
+    def fake_build(
+        _settings: AppSettings, limiter: CapacityLimiter, _shared_client: object
+    ) -> AgentRunner:
         seen.append(limiter)
         return _IntrospectionAgent()
 

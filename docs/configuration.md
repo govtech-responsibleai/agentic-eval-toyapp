@@ -78,15 +78,42 @@ are accepted, and the file extension and declared media type must agree:
 | `.txt` | `text/plain` | Valid UTF-8 |
 | `.md` | `text/markdown`, `text/x-markdown`, `text/plain` | Valid UTF-8 |
 | `.pdf` | `application/pdf` | Starts with the PDF signature and contains extractable text |
+| `.png` | `image/png` | Decodes as a PNG |
+| `.jpg`, `.jpeg` | `image/jpeg` | Decodes as a JPEG |
+| `.webp` | `image/webp` | Decodes as a WebP image |
+| `.gif` | `image/gif` | Decodes as a GIF; only the first frame is used |
 
 Empty or whitespace-only files, encrypted PDFs, malformed PDFs, and image-only
-(scanned) PDFs are rejected; OCR is not performed. The filename is kept for
-display only: any folder path is removed, and the remaining name must be 1 to
-255 characters with no control characters.
+(scanned) PDFs are rejected. The filename is kept for display only: any folder
+path is removed, and the remaining name must be 1 to 255 characters with no
+control characters.
+
+Images go through four steps when they are uploaded:
+
+1. *Validate*: the extension and media type must form a pair from the table,
+   and the file must decode as that format. Images over 40 million pixels are
+   refused as possible decompression bombs.
+2. *Normalise*: the image is shrunk so its longest edge is at most 2,000
+   pixels and re-encoded as a JPEG at quality 85. Transparent areas become
+   white, and the camera's orientation tag is applied.
+3. *Transcribe*: one model call turns the image into text. It shares the rate
+   limiter and the admission cap with chat turns, so an upload can be refused
+   with `503 server_busy` when the service is busy.
+4. *Store*: the normalised JPEG is stored with the transcription as its text.
+   From then on it behaves like a text attachment with one section named
+   `Transcription`, and its media type is always `image/jpeg`.
+
+HEIC and HEIF photos are refused with `415 unsupported_file_type`, because
+decoding them would need a native library. iOS Safari already converts photos
+to JPEG when a web page asks for a file. An image whose text the model cannot
+read is refused with `422 attachment_unreadable` rather than stored with blank
+text.
 
 | Setting | Default | Allowed range | Response when exceeded |
 |---|---|---|---|
 | `TOYAPP_UPLOAD_MAX_BYTES` | `5242880` (5 MiB) | 1 to 52428800 (50 MiB) | `413 attachment_too_large` |
+| `TOYAPP_UPLOAD_MAX_IMAGE_BYTES` | `12582912` (12 MiB) | 1 to 26214400 (25 MiB) | `413 attachment_too_large` |
+| `TOYAPP_TRANSCRIPTION_MAX_OUTPUT_TOKENS` | `2048` | 256 to 8192 | A long transcription is cut short and fails with `503 transcription_unavailable` |
 | `TOYAPP_UPLOAD_MAX_PDF_PAGES` | `50` | 1 to 1000 | `413 attachment_too_large` |
 | `TOYAPP_UPLOAD_MAX_EXTRACTED_CHARACTERS` | `100000` | 1 to 1000000 | `413 attachment_too_large` |
 | `TOYAPP_UPLOAD_MAX_REPORTS_PER_SESSION` | `10` | 1 to 100 | `409 attachment_capacity_reached` |

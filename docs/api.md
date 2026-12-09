@@ -56,7 +56,11 @@ curl -s -X POST \
 
 Upload and message submission are separate operations. An upload alone does
 not invoke the agent, add conversation history, generate an assistant message,
-or export an agent-turn trace. Standalone RAG mode does not consume uploaded
+or export an agent-turn trace. An image upload is the one exception to "no
+model call": the image is transcribed once by one model call, and that call is
+traced as `transcribe-attachment` in the same Langfuse session. The upload
+response then has `transcribed` set to `true` and `media_type` set to
+`image/jpeg`, because every image is re-encoded before it is stored. Standalone RAG mode does not consume uploaded
 content. In the default coordinator mode, authorized extracted content is
 supplied to the coordinator only when the user submits the message with its
 file ID. The
@@ -80,11 +84,13 @@ accepted types are listed in [Configuration](configuration.md#report-uploads).
 | 409 | `attachment_capacity_reached` | The session already holds the maximum number of reports |
 | 409 | `session_read_only` | Uploads and deletes are refused for demo sessions |
 | 409 | `attachment_store_busy` | Another upload or delete on this session is in progress |
-| 413 | `attachment_too_large` | The file exceeds the byte, PDF page, or extracted-character limit |
-| 415 | `unsupported_file_type` | The extension and media type are not a supported pair, the PDF signature is missing, or the filename is invalid |
-| 422 | `attachment_processing_failed` | The file is empty, not valid UTF-8, encrypted, malformed, or has no extractable text |
+| 413 | `attachment_too_large` | The file exceeds the byte, image pixel, PDF page, or extracted-character limit |
+| 415 | `unsupported_file_type` | The extension and media type are not a supported pair, the content is not an image of the declared type, the PDF signature is missing, the image is HEIC or HEIF, or the filename is invalid |
+| 422 | `attachment_processing_failed` | The file is empty, not valid UTF-8, encrypted, malformed, truncated, or has no extractable text |
+| 422 | `attachment_unreadable` | The model could not read any text in the uploaded image; nothing is stored |
 | 422 | `too_many_attachments` | A message attaches more files than the per-message limit |
-| 503 | `server_busy` | The session store is at its memory budget and no idle session could be evicted; retry after `Retry-After` |
+| 503 | `server_busy` | The session store is at its memory budget and no idle session could be evicted, or an image upload found the admission cap full; retry after `Retry-After` |
+| 503 | `transcription_unavailable` | The model call that transcribes an image failed or returned an invalid reply; nothing is stored |
 | 503 | `attachment_store_unavailable` | The report store cannot be reached |
 
 Retrieve the retained public conversation:
@@ -109,7 +115,7 @@ the user from submitting additional turns.
 | `GET /ready` | Report initialised chat dependencies. |
 | `GET /api/v1/capabilities` | Advertise the available target features and actions. |
 | `POST /api/v1/sessions` | Create an empty conversation session in the configured store. Returns `503` `server_busy` with `Retry-After: 10` when the store's memory budget is full and no idle session can be evicted. |
-| `POST /api/v1/sessions/{session_id}/files` | Validate and retain one session-scoped report without invoking an agent. |
+| `POST /api/v1/sessions/{session_id}/files` | Validate and retain one session-scoped report without invoking an agent. An image is transcribed by one model call first, under the same admission cap as messages. |
 | `GET /api/v1/sessions/{session_id}/files` | List safe metadata for that session's retained reports. |
 | `DELETE /api/v1/sessions/{session_id}/files/{file_id}` | Remove one owned report without changing past turns. |
 | `POST /api/v1/sessions/{session_id}/messages` | Execute and retain one agent turn; the client waits for the reply. Returns `503` `server_busy` with `Retry-After: 10` when the admission cap is reached or the store's memory budget cannot fit the turn. |

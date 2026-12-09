@@ -14,7 +14,9 @@ import pytest
 from anyio import to_thread
 from redis.exceptions import ConnectionError
 from tests.support.fake_redis_memory import FakeMemoryState
+from tests.support.images import make_image
 
+from agentic_eval_toyapp.images import normalise_image
 from agentic_eval_toyapp.models import AttachmentMediaType, AttachmentUploadResponse
 from agentic_eval_toyapp.redis_memory import RedisMemoryGuard, StorageCapacityError
 from agentic_eval_toyapp.reports import (
@@ -26,7 +28,9 @@ from agentic_eval_toyapp.reports import (
     ReportStoreBusyError,
     ReportStoreUnavailableError,
     StoredReport,
+    processed_from_transcription,
 )
+from agentic_eval_toyapp.transcription import Transcription
 
 _PREFIX = "agentic-eval-toyapp"
 
@@ -239,6 +243,35 @@ async def test_redis_report_store_persists_all_report_content() -> None:
     assert restored.metadata == metadata
     assert restored.original_bytes == processed.original_bytes
     assert restored.extracted_text == processed.extracted_text
+
+
+@pytest.mark.anyio
+async def test_redis_round_trips_transcribed_image() -> None:
+    """A stored image keeps its JPEG bytes, its transcription and its flag."""
+    client = _FakeRedisClient()
+    store = RedisReportStore(client, max_reports_per_session=2)
+    session_id = uuid4()
+    image = normalise_image(
+        filename="receipt.png", media_type="image/png", content=make_image()
+    )
+    processed = processed_from_transcription(
+        filename="receipt.png",
+        image=image,
+        transcription=Transcription(legible=True, text="Total: $12.50"),
+        max_extracted_characters=1_000,
+    )
+
+    metadata = await store.add(session_id, processed)
+    reconstructed = RedisReportStore(client, max_reports_per_session=2)
+    restored = (await reconstructed.resolve(session_id, (metadata.file_id,)))[0]
+
+    assert metadata.transcribed is True
+    assert metadata.media_type is AttachmentMediaType.JPEG
+    assert await reconstructed.list_for_session(session_id) == (metadata,)
+    assert restored.metadata == metadata
+    assert restored.original_bytes == image.data
+    assert restored.extracted_text == "Total: $12.50"
+    assert restored.pages == ()
 
 
 @pytest.mark.anyio
@@ -1176,3 +1209,26 @@ async def test_purge_tolerates_a_corrupt_index() -> None:
 
     assert await store.purge(session_id) == 0
     assert client.data == {}
+
+
+@pytest.mark.anyio
+async def test_a_transcribed_entry_whose_bytes_are_not_jpeg_is_rejected() -> None:
+    client = _FakeRedisClient()
+    store = RedisReportStore(client, max_reports_per_session=2)
+    session_id = uuid4()
+    content = b"not a jpeg"
+    metadata = await store.add(
+        session_id,
+        ProcessedReport(
+            filename="receipt.png",
+            media_type=AttachmentMediaType.JPEG,
+            byte_size=len(content),
+            original_bytes=content,
+            extracted_text="Total",
+            sha256=hashlib.sha256(content).hexdigest(),
+            transcribed=True,
+        ),
+    )
+
+    with pytest.raises(ReportStoreUnavailableError):
+        await store.resolve(session_id, (metadata.file_id,))

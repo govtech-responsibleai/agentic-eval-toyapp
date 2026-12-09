@@ -878,6 +878,17 @@ h3 {
   color: var(--danger);
 }
 
+.upload-warning {
+  margin: 0.45rem 0 0;
+  color: var(--muted);
+  font-size: 0.76rem;
+  line-height: 1.45;
+}
+
+.upload-warning[hidden] {
+  display: none;
+}
+
 .uploaded-files {
   display: grid;
   align-content: start;

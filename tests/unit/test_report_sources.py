@@ -34,6 +34,27 @@ def _attachment(
     )
 
 
+def test_a_transcribed_image_is_one_transcription_section() -> None:
+    """Headings in a transcription are not split; the image is one source."""
+    attachment = CoordinatorAttachment(
+        file_id=uuid4(),
+        filename="receipt.png",
+        media_type=AttachmentMediaType.JPEG,
+        byte_size=100,
+        extracted_text="# Northstar Cafe\nTotal: $12.50\n# Thank you",
+        text_origin="transcribed",
+    )
+
+    (block,) = source_blocks((attachment,))
+
+    assert block.locator == SectionLocator(section="Transcription")
+    assert block.text == attachment.extracted_text
+
+
+def test_text_origin_defaults_to_extracted() -> None:
+    assert _attachment("Plain").text_origin == "extracted"
+
+
 def _text_pdf(*page_texts: str) -> bytes:
     """Build an extractable in-memory PDF with one optional blank page."""
     writer = PdfWriter()

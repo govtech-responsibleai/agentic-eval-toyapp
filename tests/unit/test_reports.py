@@ -9,9 +9,12 @@ import pytest
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 from tests.support.fake_clock import FakeClock
+from tests.support.images import make_image
 
+from agentic_eval_toyapp.images import NormalisedImage, normalise_image
 from agentic_eval_toyapp.models import AttachmentMediaType
 from agentic_eval_toyapp.reports import (
+    AttachmentUnreadableError,
     ExtractedPage,
     InMemoryReportStore,
     ProcessedReport,
@@ -21,8 +24,10 @@ from agentic_eval_toyapp.reports import (
     ReportProcessor,
     ReportTooLargeError,
     UnsupportedReportTypeError,
+    processed_from_transcription,
 )
 from agentic_eval_toyapp.session_memory import SessionMemoryLedger, report_footprint
+from agentic_eval_toyapp.transcription import Transcription
 
 
 def _processor(
@@ -410,3 +415,94 @@ async def test_seeded_reports_are_never_counted() -> None:
 
     assert ledger.footprint(demo_id) is None
     assert ledger.total_bytes == 0
+
+
+def _normalised() -> NormalisedImage:
+    return normalise_image(
+        filename="receipt.png", media_type="image/png", content=make_image()
+    )
+
+
+def test_processed_from_transcription_stores_the_jpeg_and_its_text() -> None:
+    image = _normalised()
+
+    processed = processed_from_transcription(
+        filename="C:\\Users\\me\\receipt.png",
+        image=image,
+        transcription=Transcription(legible=True, text="  Line one\r\nLine two  "),
+        max_extracted_characters=100,
+    )
+
+    assert processed.filename == "receipt.png"
+    assert processed.media_type is AttachmentMediaType.JPEG
+    assert processed.original_bytes == image.data
+    assert processed.byte_size == len(image.data)
+    assert processed.sha256 == hashlib.sha256(image.data).hexdigest()
+    assert processed.extracted_text == "Line one\nLine two"
+    assert processed.transcribed is True
+    assert processed.pages == ()
+
+
+@pytest.mark.parametrize(
+    "transcription",
+    [
+        Transcription(legible=False, text=""),
+        Transcription(legible=False, text="Something faint"),
+    ],
+)
+def test_an_illegible_transcription_is_unreadable(
+    transcription: Transcription,
+) -> None:
+    with pytest.raises(AttachmentUnreadableError, match="could not be read"):
+        processed_from_transcription(
+            filename="blurry.png",
+            image=_normalised(),
+            transcription=transcription,
+            max_extracted_characters=100,
+        )
+
+
+def test_an_unreadable_image_is_a_processing_error() -> None:
+    """Callers that catch processing errors also catch unreadable images."""
+    assert issubclass(AttachmentUnreadableError, ReportProcessingError)
+
+
+def test_a_transcription_over_the_character_limit_is_too_large() -> None:
+    with pytest.raises(ReportTooLargeError):
+        processed_from_transcription(
+            filename="long.png",
+            image=_normalised(),
+            transcription=Transcription(legible=True, text="x" * 11),
+            max_extracted_characters=10,
+        )
+
+
+def test_prepare_image_enforces_the_image_byte_limit() -> None:
+    content = make_image()
+    processor = ReportProcessor(
+        max_bytes=5_000,
+        max_pdf_pages=5,
+        max_extracted_characters=1_000,
+        max_image_bytes=len(content) - 1,
+    )
+
+    with pytest.raises(ReportTooLargeError):
+        processor.prepare_image(
+            filename="receipt.png", media_type="image/png", content=content
+        )
+
+
+def test_prepare_image_rejects_an_unsafe_filename() -> None:
+    with pytest.raises(UnsupportedReportTypeError):
+        _processor().prepare_image(
+            filename="bad\x01name.png", media_type="image/png", content=make_image()
+        )
+
+
+def test_prepare_image_returns_a_normalised_jpeg() -> None:
+    image = _processor().prepare_image(
+        filename="folder/receipt.png", media_type="image/png", content=make_image()
+    )
+
+    assert image.media_type is AttachmentMediaType.JPEG
+    assert image.data.startswith(b"\xff\xd8\xff")

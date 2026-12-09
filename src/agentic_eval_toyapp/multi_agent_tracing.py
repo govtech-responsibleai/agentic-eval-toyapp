@@ -223,6 +223,7 @@ def _attachment_metadata(attachment: CoordinatorAttachment) -> dict[str, object]
         "media_type": attachment.media_type.value,
         "byte_size": attachment.byte_size,
         "extracted_characters": len(attachment.extracted_text),
+        "text_origin": attachment.text_origin,
     }
 
 
