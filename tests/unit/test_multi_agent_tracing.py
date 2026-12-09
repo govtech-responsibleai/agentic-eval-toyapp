@@ -25,7 +25,6 @@ from agentic_eval_toyapp.coordinator import (
     CoordinatorAgent,
     ScriptedCoordinatorGenerationProvider,
 )
-from agentic_eval_toyapp.diagnostics import CompletionDiagnostics
 from agentic_eval_toyapp.models import (
     AgentTurnStatus,
     AnswerAction,
@@ -35,10 +34,7 @@ from agentic_eval_toyapp.models import (
     RetrievedChunk,
     SearchAction,
 )
-from agentic_eval_toyapp.multi_agent_tracing import (
-    LangfuseCoordinatorTraceRecorder,
-    record_completion_usage,
-)
+from agentic_eval_toyapp.multi_agent_tracing import LangfuseCoordinatorTraceRecorder
 from agentic_eval_toyapp.orchestration_models import (
     CoordinatorAnswerAction,
     CoordinatorRequest,
@@ -159,7 +155,6 @@ def _recorder(
         environment="test",
         release="0.1.0",
         base_metadata={"corpus_sha256": "a" * 64},
-        rag_model_id="scripted-rag-fixture",
         include_report_text=include_report_text,
         client=cast(Langfuse, client),
     )
@@ -188,15 +183,13 @@ def _updated(observation: _Observation, key: str) -> list[object]:
     return [update[key] for update in observation.updates if key in update]
 
 
-def _assert_prompt_components(
-    observation: _Observation, *, system: str, user: str
-) -> dict[str, Any]:
-    generation_input = cast(dict[str, Any], observation.input)
-    assert generation_input["messages"] == [
-        {"role": "system", "content": system},
-        {"role": "user", "content": user},
-    ]
-    return cast(dict[str, Any], generation_input["context"])
+def _span_input(observation: _Observation) -> dict[str, Any]:
+    """Return a wrapping span's input, which must never hold message text."""
+    assert observation.kind == "span"
+    assert observation.model is None
+    span_input = cast(dict[str, Any], observation.input)
+    assert "messages" not in span_input
+    return span_input
 
 
 @pytest.mark.anyio
@@ -220,12 +213,15 @@ async def test_direct_answer_has_one_output_bearing_root_and_no_delegation(
     assert _shape(client) == [
         ("agent-turn", "agent", 0),
         ("inspect-input", "span", 1),
-        ("coordinator-action", "generation", 1),
+        ("select-route", "span", 1),
     ]
     assert _updated(client.observations[0], "output") == ["Hello."]
-    _assert_prompt_components(
-        client.observations[2], system="Coordinate.", user="Hello"
-    )
+    assert _span_input(client.observations[2]) == {
+        "available_actions": ["answer", "clarify", "route_rag"],
+        "attachment_count": 0,
+        "history_message_count": 0,
+        "model_call_number": 1,
+    }
     assert _fake_propagation[0]["session_id"] == "session-123"
     assert client.flushes == 1
     assert "event=started" in caplog.text
@@ -277,9 +273,7 @@ def test_upload_only_does_not_create_a_root_and_message_does() -> None:
 
 
 @pytest.mark.anyio
-async def test_failed_provider_attempt_is_a_classified_generation_not_a_second_root() -> (
-    None
-):
+async def test_failed_provider_attempt_is_a_classified_span_not_a_second_root() -> None:
     class _RepairingProvider:
         model_id = "scripted-model"
         revision = "v1"
@@ -307,11 +301,11 @@ async def test_failed_provider_attempt_is_a_classified_generation_not_a_second_r
 
     assert result.status is AgentTurnStatus.ANSWERED
     assert [item.name for item in client.observations].count("agent-turn") == 1
-    actions = [
-        item for item in client.observations if item.name == "coordinator-action"
-    ]
+    actions = [item for item in client.observations if item.name == "select-route"]
     assert len(actions) == 2
+    assert all(action.kind == "span" for action in actions)
     assert _updated(actions[0], "output") == [{"error_code": "provider_error"}]
+    assert _updated(actions[0], "level") == ["ERROR"]
     assert (
         cast(dict[str, object], _updated(actions[1], "output")[0])["kind"] == "answer"
     )
@@ -349,31 +343,25 @@ async def test_rag_route_has_one_nested_specialist_and_search_tool() -> None:
     assert _shape(client) == [
         ("agent-turn", "agent", 0),
         ("inspect-input", "span", 1),
-        ("coordinator-action", "generation", 1),
+        ("select-route", "span", 1),
         ("delegate-rag", "agent", 1),
-        ("model-action", "generation", 2),
+        ("select-action", "span", 2),
         ("search_knowledge_base", "tool", 2),
-        ("model-action", "generation", 2),
+        ("select-action", "span", 2),
         ("validate_answer", "evaluator", 2),
         ("return-response", "span", 1),
     ]
     assert _updated(client.observations[0], "output") == [result.message]
     assert _updated(client.observations[3], "output") == [result.message]
-    assert client.observations[4].model == "scripted-rag-fixture"
     for observation in (
-        item for item in client.observations if item.name == "model-action"
+        item for item in client.observations if item.name == "select-action"
     ):
-        context = _assert_prompt_components(
-            observation,
-            system="Answer policy questions.",
-            user="Explain annual leave",
-        )
-        assert "retrieved_chunks" in context
+        assert _span_input(observation)["user_message"] == "Explain annual leave"
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("include_report_text", [False, True])
-async def test_analysis_route_exports_only_selected_report_context_by_policy(
+async def test_analysis_route_spans_never_hold_report_text(
     include_report_text: bool,
 ) -> None:
     client = _Client()
@@ -403,60 +391,31 @@ async def test_analysis_route_exports_only_selected_report_context_by_policy(
     assert _shape(client) == [
         ("agent-turn", "agent", 0),
         ("inspect-input", "span", 1),
-        ("coordinator-action", "generation", 1),
+        ("select-route", "span", 1),
         ("delegate-analysis", "agent", 1),
         ("inspect-content", "span", 2),
-        ("analyse-report", "generation", 2),
+        ("select-analysis", "span", 2),
         ("validate-report-references", "evaluator", 2),
         ("return-response", "span", 1),
     ]
-    coordinator_input = _assert_prompt_components(
-        client.observations[2], system="Coordinate.", user="Summarise findings"
-    )
-    analysis_input = _assert_prompt_components(
-        client.observations[5], system="Analyse reports.", user="Summarise findings"
-    )
-    if include_report_text:
-        assert (
-            coordinator_input["attachments"][0]["extracted_text"]
-            == report.extracted_text
-        )
-        assert analysis_input["sources"][0]["text"] == report.extracted_text
-    else:
-        assert report.extracted_text not in str(client.observations)
-    assert analysis_input["report_text_exported"] is include_report_text
-
-
-@pytest.mark.anyio
-async def test_provider_usage_is_attached_only_to_active_generation() -> None:
-    client = _Client()
-    recorder = _recorder(client)
-    record_completion_usage(
-        CompletionDiagnostics(input_tokens=1, output_tokens=2, total_tokens=3)
-    )
-    async with recorder.start_turn(
-        session_id="session-usage", user_message="Hello", history_message_count=0
-    ) as turn:
-        with turn.model_action(
-            CoordinatorRequest(
-                system_prompt="Hidden", user_message="Hello", model_call_number=1
-            ),
-            model="live-model",
-        ) as action:
-            record_completion_usage(
-                CompletionDiagnostics(
-                    input_tokens=11,
-                    output_tokens=7,
-                    total_tokens=18,
-                    reasoning_tokens=3,
-                    finish_reason="stop",
-                )
-            )
-            action.succeed(CoordinatorAnswerAction(markdown="Hi"))
-    generation = client.observations[1]
-    assert generation.model == "live-model"
-    assert _updated(generation, "usage") == [{"input": 11, "output": 7, "total": 18}]
-    assert _updated(generation, "metadata") == [
-        {"finish_reason": "stop", "reasoning_tokens": 3}
+    assert _span_input(client.observations[2])["available_actions"] == [
+        "answer",
+        "clarify",
+        "route_rag",
+        "route_analysis",
     ]
-    _assert_prompt_components(generation, system="Hidden", user="Hello")
+    assert _span_input(client.observations[5]) == {
+        "source_count": 1,
+        "history_message_count": 0,
+        "model_call_number": 1,
+    }
+    # Report text reaches Langfuse only through the drop-in's generations,
+    # where the mask applies. The app's own observations never carry it.
+    observation_data = str(
+        [(item.input, item.metadata) for item in client.observations]
+    )
+    assert report.extracted_text not in observation_data
+    assert (
+        cast(dict[str, Any], client.observations[0].metadata)["report_text_exported"]
+        is include_report_text
+    )

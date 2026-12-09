@@ -50,6 +50,7 @@ from agentic_eval_toyapp.diagnostics import (
     diagnostic_context,
     log_failure,
     log_process_memory,
+    log_report_text_export,
     log_storage_event,
 )
 from agentic_eval_toyapp.embeddings import SentenceTransformerEmbeddingProvider
@@ -225,15 +226,21 @@ def _build_completion_client(
     settings: AppSettings,
     *,
     instrument_with_langfuse: bool,
-) -> StructuredCompletionClient:
+) -> RateLimitedCompletionClient:
     """Build the one rate-limited client that every live agent call shares."""
     api_key, base_url = settings.require_openai_configuration()
+    langfuse_public_key: str | None = None
+    if instrument_with_langfuse:
+        langfuse_public_key, _secret_key, _base_url = (
+            settings.require_langfuse_configuration()
+        )
     return RateLimitedCompletionClient(
         OpenAICompatibleChatClient(
             api_key=api_key,
             base_url=base_url,
             timeout_seconds=settings.generation_timeout_seconds,
             instrument_with_langfuse=instrument_with_langfuse,
+            langfuse_public_key=langfuse_public_key,
         ),
         max_requests_per_minute=settings.llm_max_requests_per_minute,
         max_concurrent_calls=settings.llm_max_concurrent_calls,
@@ -290,6 +297,7 @@ def _build_trace_recorder(
         environment=settings.langfuse_environment,
         release=__version__,
         flush_on_turn=settings.langfuse_flush_on_turn,
+        include_report_text=settings.langfuse_include_report_text,
         base_metadata={
             "application": "agentic-eval-toyapp",
             "app_version": __version__,
@@ -362,15 +370,16 @@ def _build_coordinator_agent(
     settings: AppSettings, retrieval_limiter: CapacityLimiter
 ) -> CoordinatorAgent:
     """Construct the coordinator with RAG and report-analysis specialists."""
-    completion_client: StructuredCompletionClient | None = None
+    completion_client: RateLimitedCompletionClient | None = None
     if settings.generation_provider is GenerationProviderKind.DETERMINISTIC:
         provider = DeterministicCoordinatorGenerationProvider()
     else:
         api_key, base_url = settings.require_openai_configuration()
         # One client, so one pacing clock and one semaphore, serves the
-        # coordinator, the RAG specialist and the analysis specialist.
+        # coordinator, the RAG specialist and the analysis specialist. The
+        # Langfuse OpenAI drop-in records each of their calls as a generation.
         completion_client = _build_completion_client(
-            settings, instrument_with_langfuse=False
+            settings, instrument_with_langfuse=settings.langfuse_enabled
         )
         provider = build_openai_coordinator_provider(
             api_key=api_key,
@@ -398,7 +407,9 @@ def _build_coordinator_agent(
             temperature=settings.generation_temperature,
             max_tokens=settings.analysis_max_output_tokens,
             client=completion_client
-            or _build_completion_client(settings, instrument_with_langfuse=False),
+            or _build_completion_client(
+                settings, instrument_with_langfuse=settings.langfuse_enabled
+            ),
         )
     analysis_specialist = ReportAnalysisAgent(
         provider=analysis_provider,
@@ -408,13 +419,15 @@ def _build_coordinator_agent(
     if settings.langfuse_enabled:
         public_key, secret_key, langfuse_url = settings.require_langfuse_configuration()
         corpus = load_corpus()
+        # This creates the project's first Langfuse client, which fixes its
+        # report-text mask. No model call can run before the app finishes
+        # starting, so the drop-in always finds this masked client.
         trace_recorder = LangfuseCoordinatorTraceRecorder(
             public_key=public_key,
             secret_key=secret_key,
             base_url=langfuse_url,
             environment=settings.langfuse_environment,
             release=__version__,
-            rag_model_id=rag_agent.model_id,
             include_report_text=settings.langfuse_include_report_text,
             flush_on_turn=settings.langfuse_flush_on_turn,
             base_metadata={
@@ -434,6 +447,7 @@ def _build_coordinator_agent(
                 ).hexdigest(),
             },
         )
+        log_report_text_export(exported=settings.langfuse_include_report_text)
     return CoordinatorAgent(
         provider=provider,
         system_prompt=load_coordinator_prompt(),

@@ -137,7 +137,6 @@ def _coordinator_agent(
             environment="test",
             release="0.1.0",
             base_metadata={},
-            rag_model_id="scripted-rag-fixture",
             flush_on_turn=flush_on_turn,
             client=cast(Langfuse, client),
         ),

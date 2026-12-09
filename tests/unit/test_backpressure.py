@@ -10,7 +10,8 @@ from agentic_eval_toyapp.backpressure import (
     RateLimitedCompletionClient,
     TurnAdmission,
 )
-from agentic_eval_toyapp.providers import StructuredCompletion
+from agentic_eval_toyapp.diagnostics import CompletionDiagnostics
+from agentic_eval_toyapp.providers import StructuredCompletion, ToolCallCompletion
 
 _TIMEOUT_SECONDS = 5.0
 
@@ -71,10 +72,32 @@ class _RecordingDelegate:
         model: str,
         messages: tuple[dict[str, str], ...],
         response_schema: dict[str, Any],
+        observation_name: str,
         temperature: float,
         max_tokens: int,
     ) -> str | StructuredCompletion:
-        del model, messages, response_schema, temperature, max_tokens
+        del model, messages, response_schema, observation_name
+        del temperature, max_tokens
+        await self._record_call()
+        return "ok"
+
+    async def create_with_tools(
+        self,
+        *,
+        model: str,
+        messages: tuple[dict[str, str], ...],
+        tools: tuple[dict[str, Any], ...],
+        observation_name: str,
+        temperature: float,
+        max_tokens: int,
+    ) -> ToolCallCompletion:
+        del model, messages, tools, observation_name, temperature, max_tokens
+        await self._record_call()
+        return ToolCallCompletion(
+            name="answer", arguments="{}", diagnostics=CompletionDiagnostics()
+        )
+
+    async def _record_call(self) -> None:
         self.events.append("delegate_entered")
         self.calls += 1
         self.start_times.append(self._time.now)
@@ -84,7 +107,6 @@ class _RecordingDelegate:
             await self.gate.wait()
             if self.fail_with is not None:
                 raise self.fail_with
-            return "ok"
         finally:
             self.in_flight -= 1
 
@@ -116,6 +138,18 @@ async def _call(client: RateLimitedCompletionClient) -> str | StructuredCompleti
         model="m",
         messages=({"role": "user", "content": "hi"},),
         response_schema={},
+        observation_name="model-action",
+        temperature=0.0,
+        max_tokens=8,
+    )
+
+
+async def _tool_call(client: RateLimitedCompletionClient) -> ToolCallCompletion:
+    return await client.create_with_tools(
+        model="m",
+        messages=({"role": "user", "content": "hi"},),
+        tools=(),
+        observation_name="coordinator-action",
         temperature=0.0,
         max_tokens=8,
     )
@@ -175,6 +209,38 @@ async def test_call_starts_are_spaced_evenly_at_the_configured_rate() -> None:
     await asyncio.wait_for(fake_time.advance_until(work), _TIMEOUT_SECONDS)
 
     assert delegate.start_times == pytest.approx([0.0, 0.5, 1.0, 1.5, 2.0, 2.5])
+
+
+@pytest.mark.anyio
+async def test_tool_calls_share_the_pacing_of_structured_calls() -> None:
+    """Coordinator tool calls and specialist calls draw on one rate budget."""
+    fake_time = _FakeTime()
+    delegate = _RecordingDelegate(fake_time)
+    client = _gate(delegate, fake_time, per_minute=120)  # one start per 0.5 s
+
+    work = asyncio.gather(
+        _tool_call(client), _call(client), _tool_call(client), _call(client)
+    )
+    await asyncio.wait_for(fake_time.advance_until(work), _TIMEOUT_SECONDS)
+
+    assert delegate.start_times == pytest.approx([0.0, 0.5, 1.0, 1.5])
+
+
+@pytest.mark.anyio
+async def test_tool_calls_share_the_concurrency_limit() -> None:
+    fake_time = _FakeTime()
+    delegate = _RecordingDelegate(fake_time, gated=True)
+    client = _gate(delegate, fake_time, concurrent=1, unpaced=True)
+
+    async with anyio.create_task_group() as group:
+        group.start_soon(_tool_call, client)
+        group.start_soon(_call, client)
+        await anyio.wait_all_tasks_blocked()
+        assert delegate.in_flight == 1
+        delegate.gate.set()
+
+    assert delegate.peak == 1
+    assert delegate.calls == 2
 
 
 @pytest.mark.anyio

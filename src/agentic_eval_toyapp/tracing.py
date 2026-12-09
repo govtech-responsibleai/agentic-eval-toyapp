@@ -22,6 +22,7 @@ from agentic_eval_toyapp.models import (
     RetrievedChunk,
     ValidationFinding,
 )
+from agentic_eval_toyapp.trace_masking import build_report_text_mask
 
 
 class ModelActionObservation(Protocol):
@@ -304,14 +305,18 @@ class LangfuseTraceRecorder:
         release: str,
         base_metadata: Mapping[str, str],
         flush_on_turn: bool = True,
+        include_report_text: bool = False,
         client: Langfuse | None = None,
     ) -> None:
+        # Langfuse fixes a project's mask when its first client is created, and
+        # the OpenAI drop-in reuses that client, so the mask must be set here.
         self._client = client or Langfuse(
             public_key=public_key,
             secret_key=secret_key,
             base_url=base_url,
             environment=environment,
             release=release,
+            mask=build_report_text_mask(include_report_text=include_report_text),
         )
         self._release = release
         self._base_metadata = dict(base_metadata)

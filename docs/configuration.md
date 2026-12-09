@@ -54,7 +54,18 @@ for a run that should not export traces. After changing `.env`, fully restart
 `make run` or recreate the Docker container; an already running process keeps
 its initial Langfuse client and URL.
 Uploaded report text is not exported by default; source IDs and locators are.
-For synthetic report-grounding evaluations only, set
+A `mask` function on the Langfuse client redacts it from every recorded model
+input, so each removed text appears in the trace as:
+
+```text
+[report text redacted before export to Langfuse. Set TOYAPP_LANGFUSE_INCLUDE_REPORT_TEXT=true to include it.]
+```
+
+The mask covers attachment text, page text and the analysis specialist's source
+blocks. If a model input can't be parsed, its whole user message is replaced.
+It doesn't cover the models' replies, which may quote a report. At startup the
+app logs `toyapp_trace event=report_text_policy report_text=redacted` (or
+`exported`). For synthetic report-grounding evaluations only, set
 `TOYAPP_LANGFUSE_INCLUDE_REPORT_TEXT=true` to export complete extracted text.
 
 Run `make test-langfuse-live` after changing the Langfuse endpoint. It uses

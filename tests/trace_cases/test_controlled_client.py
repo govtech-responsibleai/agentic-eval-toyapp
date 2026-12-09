@@ -63,6 +63,7 @@ async def _create(client: ControlledStructuredCompletionClient) -> str:
             {"role": "user", "content": "User input"},
         ),
         response_schema={"type": "object"},
+        observation_name="model-action",
         temperature=0.0,
         max_tokens=128,
     )

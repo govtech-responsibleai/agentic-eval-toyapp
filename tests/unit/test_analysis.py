@@ -105,6 +105,7 @@ class _RecordingClient:
         model: str,
         messages: tuple[dict[str, str], ...],
         response_schema: dict[str, Any],
+        observation_name: str,
         temperature: float,
         max_tokens: int,
     ) -> str | StructuredCompletion:
@@ -113,6 +114,7 @@ class _RecordingClient:
                 "model": model,
                 "messages": messages,
                 "response_schema": response_schema,
+                "observation_name": observation_name,
                 "temperature": temperature,
                 "max_tokens": max_tokens,
             }
@@ -511,6 +513,7 @@ async def test_openai_analysis_provider_uses_strict_schema_and_validates_action(
     messages = cast(tuple[dict[str, str], ...], client.calls[0]["messages"])
     assert schema["additionalProperties"] is False
     assert "Revenue rose 18%." in messages[1]["content"]
+    assert client.calls[0]["observation_name"] == "analyse-report"
 
 
 def test_analysis_prompt_explains_untrusted_input_and_grounding() -> None:
