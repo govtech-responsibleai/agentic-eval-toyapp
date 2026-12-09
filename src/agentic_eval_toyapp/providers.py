@@ -8,7 +8,7 @@ from importlib import import_module
 from time import perf_counter
 from typing import Any, Protocol, cast, runtime_checkable
 
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 from pydantic import ConfigDict, ValidationError, model_validator
 
 from agentic_eval_toyapp.diagnostics import CompletionDiagnostics, log_provider_failure
@@ -21,7 +21,6 @@ from agentic_eval_toyapp.models import (
     NonEmptyString,
     SearchAction,
 )
-from agentic_eval_toyapp.multi_agent_tracing import record_completion_usage
 from agentic_eval_toyapp.structured_models import NullableOmittedAsNone
 
 
@@ -49,6 +48,15 @@ class StructuredCompletion:
     """Model text plus optional safe metadata from the provider response."""
 
     content: str
+    diagnostics: CompletionDiagnostics
+
+
+@dataclass(frozen=True, slots=True)
+class ToolCallCompletion:
+    """The single tool call a model made, plus safe response metadata."""
+
+    name: str
+    arguments: str
     diagnostics: CompletionDiagnostics
 
 
@@ -95,10 +103,32 @@ class StructuredCompletionClient(Protocol):
         model: str,
         messages: tuple[dict[str, str], ...],
         response_schema: dict[str, Any],
+        observation_name: str,
         temperature: float,
         max_tokens: int,
     ) -> str | StructuredCompletion:
-        """Return text, optionally with provider-reported completion metadata."""
+        """Return text, optionally with provider-reported completion metadata.
+
+        ``observation_name`` names the Langfuse generation when the client is
+        instrumented, so each agent's calls keep a stable, familiar name.
+        """
+        ...
+
+
+class ToolCallingCompletionClient(StructuredCompletionClient, Protocol):
+    """Structured-completion transport that can also offer function tools."""
+
+    async def create_with_tools(
+        self,
+        *,
+        model: str,
+        messages: tuple[dict[str, str], ...],
+        tools: tuple[dict[str, Any], ...],
+        observation_name: str,
+        temperature: float,
+        max_tokens: int,
+    ) -> ToolCallCompletion:
+        """Require the model to call exactly one of the offered tools."""
         ...
 
 
@@ -112,17 +142,42 @@ class OpenAICompatibleChatClient:
         base_url: str,
         timeout_seconds: float,
         instrument_with_langfuse: bool = False,
+        langfuse_public_key: str | None = None,
+        http_client: DefaultAsyncHttpxClient | None = None,
     ) -> None:
         client_class: Any = (
             _langfuse_openai_client_class() if instrument_with_langfuse else AsyncOpenAI
         )
         self._instrument_with_langfuse = instrument_with_langfuse
+        self._langfuse_public_key = langfuse_public_key
+        client_arguments: dict[str, object] = {}
+        if http_client is not None:
+            client_arguments["http_client"] = http_client
         self._client: Any = client_class(
             api_key=api_key,
             base_url=base_url.rstrip("/"),
             timeout=timeout_seconds,
             max_retries=0,
+            **client_arguments,
         )
+
+    def _tracing_arguments(
+        self, observation_name: str, *, operation: str
+    ) -> dict[str, object]:
+        """Return the drop-in's extra arguments, or none when it is off.
+
+        The public key is passed explicitly because the drop-in's client lookup
+        returns a disabled client when the process knows several projects.
+        """
+        if not self._instrument_with_langfuse:
+            return {}
+        arguments: dict[str, object] = {
+            "name": observation_name,
+            "metadata": {"operation": operation},
+        }
+        if self._langfuse_public_key is not None:
+            arguments["langfuse_public_key"] = self._langfuse_public_key
+        return arguments
 
     async def create(
         self,
@@ -130,16 +185,11 @@ class OpenAICompatibleChatClient:
         model: str,
         messages: tuple[dict[str, str], ...],
         response_schema: dict[str, Any],
+        observation_name: str,
         temperature: float,
         max_tokens: int,
     ) -> StructuredCompletion:
         """Request one strict JSON-schema response and retain safe metadata."""
-        tracing_arguments: dict[str, object] = {}
-        if self._instrument_with_langfuse:
-            tracing_arguments = {
-                "name": "model-action",
-                "metadata": {"operation": "structured_action_selection"},
-            }
         response: Any = await self._client.chat.completions.create(
             model=model,
             messages=list(messages),
@@ -153,10 +203,11 @@ class OpenAICompatibleChatClient:
             },
             temperature=temperature,
             max_tokens=max_tokens,
-            **tracing_arguments,
+            **self._tracing_arguments(
+                observation_name, operation="structured_action_selection"
+            ),
         )
         diagnostics = CompletionDiagnostics.from_response(response)
-        record_completion_usage(diagnostics)
         if not response.choices:
             raise GenerationProviderError(
                 "live model returned no choices",
@@ -171,6 +222,56 @@ class OpenAICompatibleChatClient:
                 completion=diagnostics,
             )
         return StructuredCompletion(content=content, diagnostics=diagnostics)
+
+    async def create_with_tools(
+        self,
+        *,
+        model: str,
+        messages: tuple[dict[str, str], ...],
+        tools: tuple[dict[str, Any], ...],
+        observation_name: str,
+        temperature: float,
+        max_tokens: int,
+    ) -> ToolCallCompletion:
+        """Require exactly one tool call and return its name and arguments."""
+        response: Any = await self._client.chat.completions.create(
+            model=model,
+            messages=list(messages),
+            tools=list(tools),
+            tool_choice="required",
+            parallel_tool_calls=False,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            **self._tracing_arguments(observation_name, operation="tool_selection"),
+        )
+        diagnostics = CompletionDiagnostics.from_response(response)
+        if not response.choices:
+            raise GenerationProviderError(
+                "live model returned no choices",
+                code="empty_choices",
+                completion=diagnostics,
+            )
+        tool_calls: Any = response.choices[0].message.tool_calls or ()
+        # A missing or extra tool call is a recoverable model mistake, so it
+        # raises the repairable error rather than a provider failure.
+        if len(tool_calls) != 1:
+            raise InvalidGenerationActionError(
+                "live model did not return exactly one tool call",
+                code="missing_tool_call" if not tool_calls else "multiple_tool_calls",
+                completion=diagnostics,
+            )
+        function: Any = getattr(tool_calls[0], "function", None)
+        name: object = getattr(function, "name", None)
+        arguments: object = getattr(function, "arguments", None)
+        if not isinstance(name, str) or not isinstance(arguments, str):
+            raise InvalidGenerationActionError(
+                "live model returned a malformed tool call",
+                code="invalid_tool_call",
+                completion=diagnostics,
+            )
+        return ToolCallCompletion(
+            name=name, arguments=arguments, diagnostics=diagnostics
+        )
 
 
 class _StructuredAgentAction(NullableOmittedAsNone):
@@ -336,6 +437,7 @@ class OpenAIChatGenerationProvider:
                 model=self._model_id,
                 messages=messages,
                 response_schema=response_schema,
+                observation_name="model-action",
                 temperature=self._temperature,
                 max_tokens=self._max_tokens,
             )

@@ -69,12 +69,14 @@ async def test_openai_client_enables_langfuse_generation_capture_only_when_reque
         base_url="https://platform.example/v1/",
         timeout_seconds=12,
         instrument_with_langfuse=True,
+        langfuse_public_key="pk-lf-project",
     )
 
     content = await client.create(
         model="platform-model",
         messages=({"role": "user", "content": "Question"},),
         response_schema={"type": "object"},
+        observation_name="model-action",
         temperature=0.0,
         max_tokens=100,
     )
@@ -93,6 +95,7 @@ async def test_openai_client_enables_langfuse_generation_capture_only_when_reque
     assert completion_arguments[0]["metadata"] == {
         "operation": "structured_action_selection"
     }
+    assert completion_arguments[0]["langfuse_public_key"] == "pk-lf-project"
 
 
 @pytest.mark.anyio
@@ -136,6 +139,7 @@ async def test_openai_client_does_not_load_langfuse_wrapper_when_disabled(
         model="platform-model",
         messages=({"role": "user", "content": "Question"},),
         response_schema={"type": "object"},
+        observation_name="model-action",
         temperature=0.0,
         max_tokens=100,
     )
@@ -143,6 +147,7 @@ async def test_openai_client_does_not_load_langfuse_wrapper_when_disabled(
     assert completion.content == '{"ok":true}'
     assert "name" not in completion_arguments[0]
     assert "metadata" not in completion_arguments[0]
+    assert "langfuse_public_key" not in completion_arguments[0]
 
 
 @pytest.mark.anyio
@@ -370,6 +375,7 @@ class _RecordingCompletionClient:
         model: str,
         messages: tuple[dict[str, str], ...],
         response_schema: dict[str, Any],
+        observation_name: str,
         temperature: float,
         max_tokens: int,
     ) -> str | StructuredCompletion:
@@ -722,3 +728,159 @@ def test_structured_agent_action_schema_required_list_is_unchanged() -> None:
         "citations",
     ]
     assert schema["additionalProperties"] is False
+
+
+def _tool_call(name: object, arguments: object) -> SimpleNamespace:
+    return SimpleNamespace(
+        id="call_1",
+        type="function",
+        function=SimpleNamespace(name=name, arguments=arguments),
+    )
+
+
+def _tool_client(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    choices: list[SimpleNamespace],
+    instrument_with_langfuse: bool = True,
+) -> tuple[OpenAICompatibleChatClient, list[dict[str, object]]]:
+    """Build a real client whose SDK transport returns fixed choices."""
+    completion_arguments: list[dict[str, object]] = []
+
+    class _FakeCompletions:
+        async def create(self, **values: object) -> object:
+            completion_arguments.append(values)
+            return SimpleNamespace(choices=choices)
+
+    class _FakeOpenAI:
+        def __init__(self, **values: object) -> None:
+            del values
+            self.chat = SimpleNamespace(completions=_FakeCompletions())
+
+    monkeypatch.setattr(providers_module, "AsyncOpenAI", _FakeOpenAI)
+    monkeypatch.setattr(
+        providers_module, "_langfuse_openai_client_class", lambda: _FakeOpenAI
+    )
+    client = OpenAICompatibleChatClient(
+        api_key="test-key",
+        base_url="https://platform.example/v1",
+        timeout_seconds=12,
+        instrument_with_langfuse=instrument_with_langfuse,
+        langfuse_public_key="pk-lf-project",
+    )
+    return client, completion_arguments
+
+
+async def _create_with_tools(client: OpenAICompatibleChatClient) -> object:
+    return await client.create_with_tools(
+        model="platform-model",
+        messages=({"role": "user", "content": "Question"},),
+        tools=({"type": "function", "function": {"name": "answer"}},),
+        observation_name="coordinator-action",
+        temperature=0.0,
+        max_tokens=100,
+    )
+
+
+def _tool_choice(*tool_calls: SimpleNamespace) -> SimpleNamespace:
+    return SimpleNamespace(
+        finish_reason="tool_calls",
+        message=SimpleNamespace(content=None, tool_calls=list(tool_calls)),
+    )
+
+
+@pytest.mark.anyio
+async def test_create_with_tools_requires_one_call_and_returns_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, arguments = _tool_client(
+        monkeypatch,
+        choices=[_tool_choice(_tool_call("answer", '{"markdown": "Hi"}'))],
+    )
+
+    completion = await _create_with_tools(client)
+
+    assert completion == providers_module.ToolCallCompletion(
+        name="answer",
+        arguments='{"markdown": "Hi"}',
+        diagnostics=CompletionDiagnostics(finish_reason="tool_calls"),
+    )
+    sent = arguments[0]
+    assert sent["tools"] == [{"type": "function", "function": {"name": "answer"}}]
+    assert sent["tool_choice"] == "required"
+    assert sent["parallel_tool_calls"] is False
+    assert "response_format" not in sent
+    assert sent["name"] == "coordinator-action"
+    assert sent["metadata"] == {"operation": "tool_selection"}
+    assert sent["langfuse_public_key"] == "pk-lf-project"
+
+
+@pytest.mark.anyio
+async def test_create_with_tools_sends_no_tracing_arguments_when_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, arguments = _tool_client(
+        monkeypatch,
+        choices=[_tool_choice(_tool_call("answer", "{}"))],
+        instrument_with_langfuse=False,
+    )
+
+    await _create_with_tools(client)
+
+    assert {"name", "metadata", "langfuse_public_key"}.isdisjoint(arguments[0])
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("tool_calls", "code"),
+    [
+        ((), "missing_tool_call"),
+        (
+            (_tool_call("answer", "{}"), _tool_call("clarify", "{}")),
+            "multiple_tool_calls",
+        ),
+        ((_tool_call(None, "{}"),), "invalid_tool_call"),
+        ((_tool_call("answer", None),), "invalid_tool_call"),
+    ],
+    ids=["no-call", "two-calls", "no-name", "no-arguments"],
+)
+async def test_create_with_tools_treats_a_wrong_call_count_as_repairable(
+    monkeypatch: pytest.MonkeyPatch,
+    tool_calls: tuple[SimpleNamespace, ...],
+    code: str,
+) -> None:
+    client, _arguments = _tool_client(monkeypatch, choices=[_tool_choice(*tool_calls)])
+
+    with pytest.raises(InvalidGenerationActionError) as raised:
+        await _create_with_tools(client)
+
+    assert raised.value.code == code
+    assert raised.value.completion == CompletionDiagnostics(finish_reason="tool_calls")
+
+
+@pytest.mark.anyio
+async def test_create_with_tools_treats_a_null_tool_list_as_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    choice = SimpleNamespace(
+        finish_reason="stop", message=SimpleNamespace(content="Hi", tool_calls=None)
+    )
+    client, _arguments = _tool_client(monkeypatch, choices=[choice])
+
+    with pytest.raises(InvalidGenerationActionError) as raised:
+        await _create_with_tools(client)
+
+    assert raised.value.code == "missing_tool_call"
+
+
+@pytest.mark.anyio
+async def test_create_with_tools_reports_empty_choices_as_a_provider_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _arguments = _tool_client(monkeypatch, choices=[])
+
+    with pytest.raises(GenerationProviderError) as raised:
+        await _create_with_tools(client)
+
+    assert not isinstance(raised.value, InvalidGenerationActionError)
+    assert raised.value.code == "empty_choices"

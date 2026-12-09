@@ -7,14 +7,15 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
-from pydantic import ValidationError
 
 from agentic_eval_toyapp.coordinator import (
     CoordinatorAgent,
     DeterministicCoordinatorGenerationProvider,
     OpenAICoordinatorGenerationProvider,
     ScriptedCoordinatorGenerationProvider,
-    _StructuredCoordinatorAction,  # pyright: ignore[reportPrivateUsage]
+    available_coordinator_actions,
+    coordinator_tool,
+    coordinator_tools,
     load_coordinator_prompt,
 )
 from agentic_eval_toyapp.diagnostics import CompletionDiagnostics
@@ -35,6 +36,7 @@ from agentic_eval_toyapp.models import (
 )
 from agentic_eval_toyapp.orchestration_models import (
     AnalysisHandoffRequest,
+    CoordinatorActionKind,
     CoordinatorAnswerAction,
     CoordinatorClarifyAction,
     CoordinatorRequest,
@@ -46,7 +48,7 @@ from agentic_eval_toyapp.providers import (
     GenerationProviderError,
     InvalidGenerationActionError,
     StructuredCompletion,
-    make_object_schemas_strict,
+    ToolCallCompletion,
 )
 from agentic_eval_toyapp.reports import StoredReport
 
@@ -163,43 +165,67 @@ class _FailingRagSpecialist:
         raise RuntimeError("private specialist error")
 
 
-class _RecordingCompletionClient:
+class _RecordingToolClient:
+    """Reply to ``create_with_tools`` with one fixed tool call."""
+
     def __init__(
         self,
-        response: dict[str, object],
+        name: str = "answer",
+        arguments: object = None,
         *,
+        raw_arguments: str | None = None,
         error: Exception | None = None,
         diagnostics: CompletionDiagnostics | None = None,
     ) -> None:
-        self._response = response
+        self._name = name
+        self._arguments = (
+            raw_arguments
+            if raw_arguments is not None
+            else json.dumps({} if arguments is None else arguments)
+        )
         self._error = error
-        self._diagnostics = diagnostics
-        self.calls: list[dict[str, object]] = []
+        self._diagnostics = diagnostics or CompletionDiagnostics()
+        self.calls: list[dict[str, Any]] = []
 
-    async def create(
+    async def create(self, **values: object) -> str | StructuredCompletion:
+        del values
+        raise AssertionError("the coordinator must not use structured output")
+
+    async def create_with_tools(
         self,
         *,
         model: str,
         messages: tuple[dict[str, str], ...],
-        response_schema: dict[str, Any],
+        tools: tuple[dict[str, Any], ...],
+        observation_name: str,
         temperature: float,
         max_tokens: int,
-    ) -> str | StructuredCompletion:
+    ) -> ToolCallCompletion:
         self.calls.append(
             {
                 "model": model,
                 "messages": messages,
-                "response_schema": response_schema,
+                "tools": tools,
+                "observation_name": observation_name,
                 "temperature": temperature,
                 "max_tokens": max_tokens,
             }
         )
         if self._error is not None:
             raise self._error
-        content = json.dumps(self._response)
-        if self._diagnostics is not None:
-            return StructuredCompletion(content, self._diagnostics)
-        return content
+        return ToolCallCompletion(
+            name=self._name, arguments=self._arguments, diagnostics=self._diagnostics
+        )
+
+
+def _live_provider(client: _RecordingToolClient) -> OpenAICoordinatorGenerationProvider:
+    return OpenAICoordinatorGenerationProvider(
+        model="platform-model",
+        revision="provider-managed",
+        temperature=0.0,
+        max_tokens=512,
+        client=client,
+    )
 
 
 @pytest.mark.anyio
@@ -462,12 +488,8 @@ async def test_live_coordinator_logs_timeout_without_private_provider_text(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A gateway timeout is distinguishable from an invalid route decision."""
-    provider = OpenAICoordinatorGenerationProvider(
-        model="platform-model",
-        revision="provider-managed",
-        temperature=0,
-        max_tokens=512,
-        client=_RecordingCompletionClient({}, error=TimeoutError("private token")),
+    provider = _live_provider(
+        _RecordingToolClient(error=TimeoutError("private token")),
     )
     request = CoordinatorRequest(
         system_prompt="Coordinate",
@@ -490,23 +512,20 @@ async def test_live_coordinator_logs_timeout_without_private_provider_text(
 async def test_live_coordinator_schema_error_logs_provider_usage(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A bad coordinator action retains safe completion metadata."""
-    provider = OpenAICoordinatorGenerationProvider(
-        model="platform-model",
-        revision="provider-managed",
-        temperature=0,
-        max_tokens=512,
-        client=_RecordingCompletionClient(
-            {"kind": "not-a-route", "private": "report text"},
+    """Invalid tool arguments keep safe completion metadata, never the text."""
+    provider = _live_provider(
+        _RecordingToolClient(
+            "route_rag",
+            {"private": "report text"},
             diagnostics=CompletionDiagnostics(
-                finish_reason="stop", input_tokens=410, output_tokens=21
+                finish_reason="tool_calls", input_tokens=410, output_tokens=21
             ),
-        ),
+        )
     )
 
     with (
         caplog.at_level(logging.ERROR, logger="uvicorn.error"),
-        pytest.raises(InvalidGenerationActionError),
+        pytest.raises(InvalidGenerationActionError) as raised,
     ):
         await provider.generate_action(
             CoordinatorRequest(
@@ -516,11 +535,11 @@ async def test_live_coordinator_schema_error_logs_provider_usage(
             )
         )
 
+    assert raised.value.code == "invalid_schema"
     assert len(caplog.records) == 1
     assert "agent=coordinator" in caplog.text
-    assert "finish_reason=stop input_tokens=410 output_tokens=21" in caplog.text
+    assert "finish_reason=tool_calls input_tokens=410 output_tokens=21" in caplog.text
     assert "report text" not in caplog.text
-    assert "private token" not in caplog.text
 
 
 @pytest.mark.anyio
@@ -550,42 +569,197 @@ async def test_deterministic_coordinator_routes_by_task_not_file_presence() -> N
 
 
 @pytest.mark.anyio
-async def test_openai_coordinator_provider_sends_context_and_validates_response() -> (
-    None
-):
-    """The live adapter should use a strict schema and preserve the model route."""
-    client = _RecordingCompletionClient(
-        {
-            "kind": "route_rag",
-            "markdown": None,
-            "question": None,
-            "task": "Explain the sick leave evidence requirement",
-            "file_ids": [],
-        }
-    )
-    provider = OpenAICoordinatorGenerationProvider(
-        model="platform-model",
-        revision="provider-managed",
-        temperature=0.0,
-        max_tokens=512,
-        client=client,
+async def test_openai_coordinator_provider_offers_tools_and_returns_the_route() -> None:
+    """The live adapter offers one tool per action and maps the call back."""
+    client = _RecordingToolClient(
+        "route_rag", {"task": "Explain the sick leave evidence requirement"}
     )
     request = CoordinatorRequest(
         system_prompt="Coordinate",
         user_message="What proof do I need for sick leave?",
+        available_actions=available_coordinator_actions(()),
         model_call_number=1,
     )
 
-    action = await provider.generate_action(request)
+    action = await _live_provider(client).generate_action(request)
 
-    assert isinstance(action, CoordinatorRouteRagAction)
+    assert action == CoordinatorRouteRagAction(
+        task="Explain the sick leave evidence requirement"
+    )
     call = client.calls[0]
-    schema = call["response_schema"]
-    assert isinstance(schema, dict)
-    assert schema["additionalProperties"] is False
+    assert call["observation_name"] == "coordinator-action"
+    assert [tool["function"]["name"] for tool in call["tools"]] == [
+        "answer",
+        "clarify",
+        "route_rag",
+    ]
     messages = call["messages"]
-    assert isinstance(messages, tuple)
-    assert "sick leave" in messages[1]["content"]
+    assert messages[0] == {"role": "system", "content": "Coordinate"}
+    context = json.loads(messages[1]["content"])
+    assert context["user_message"] == "What proof do I need for sick leave?"
+    assert "response_field_rules" not in context
+
+
+@pytest.mark.anyio
+async def test_openai_coordinator_provider_maps_analysis_tool_call() -> None:
+    """File IDs arrive as JSON strings and validate into the domain action."""
+    report = _report()
+    attachment = CoordinatorAgent.attachment_from_report(report)
+    client = _RecordingToolClient(
+        "route_analysis",
+        {"task": "Summarise", "file_ids": [str(attachment.file_id)]},
+    )
+    request = CoordinatorRequest(
+        system_prompt="Coordinate",
+        user_message="Summarise the report",
+        attachments=(attachment,),
+        available_actions=available_coordinator_actions((attachment,)),
+        model_call_number=1,
+    )
+
+    action = await _live_provider(client).generate_action(request)
+
+    assert action == CoordinatorRouteAnalysisAction(
+        task="Summarise", file_ids=(attachment.file_id,)
+    )
+
+
+@pytest.mark.anyio
+async def test_openai_coordinator_rejects_a_tool_that_was_not_offered(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Calling route_analysis on a turn without reports is a repairable error."""
+    client = _RecordingToolClient(
+        "route_analysis", {"task": "Summarise", "file_ids": [str(uuid4())]}
+    )
+    request = CoordinatorRequest(
+        system_prompt="Coordinate",
+        user_message="Summarise",
+        available_actions=available_coordinator_actions(()),
+        model_call_number=1,
+    )
+
+    with (
+        caplog.at_level(logging.ERROR, logger="uvicorn.error"),
+        pytest.raises(InvalidGenerationActionError) as raised,
+    ):
+        await _live_provider(client).generate_action(request)
+
+    assert raised.value.code == "unavailable_action"
+    assert "code=unavailable_action" in caplog.text
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("name", "raw_arguments"),
+    [
+        ("answer", "not json"),
+        ("answer", "[]"),
+        ("answer", json.dumps({"markdown": ""})),
+        ("answer", json.dumps({"markdown": "Hi", "task": "extra"})),
+        ("clarify", json.dumps({})),
+        ("route_analysis", json.dumps({"task": "Summarise", "file_ids": []})),
+        ("route_analysis", json.dumps({"task": "Summarise", "file_ids": ["x"]})),
+    ],
+    ids=[
+        "not-json",
+        "json-array",
+        "blank-markdown",
+        "extra-field",
+        "missing-field",
+        "no-file-ids",
+        "malformed-file-id",
+    ],
+)
+async def test_openai_coordinator_rejects_invalid_tool_arguments(
+    name: str, raw_arguments: str
+) -> None:
+    attachment = CoordinatorAgent.attachment_from_report(_report())
+    client = _RecordingToolClient(name, raw_arguments=raw_arguments)
+    request = CoordinatorRequest(
+        system_prompt="Coordinate",
+        user_message="Question",
+        attachments=(attachment,),
+        available_actions=available_coordinator_actions((attachment,)),
+        model_call_number=1,
+    )
+
+    with pytest.raises(InvalidGenerationActionError) as raised:
+        await _live_provider(client).generate_action(request)
+    assert raised.value.code == "invalid_schema"
+
+
+@pytest.mark.anyio
+async def test_openai_coordinator_tool_name_decides_the_action() -> None:
+    """A stray kind in the arguments cannot redirect the called tool."""
+    client = _RecordingToolClient("route_rag", {"task": "Search", "kind": "answer"})
+    request = CoordinatorRequest(
+        system_prompt="Coordinate", user_message="Question", model_call_number=1
+    )
+
+    action = await _live_provider(client).generate_action(request)
+
+    assert action == CoordinatorRouteRagAction(task="Search")
+
+
+def test_coordinator_tools_are_strict_and_omit_the_kind_field() -> None:
+    """Each tool's schema holds only its own fields, all required."""
+    tools = {
+        tool["function"]["name"]: tool["function"]
+        for tool in coordinator_tools(tuple(CoordinatorActionKind))
+    }
+
+    assert list(tools) == ["answer", "clarify", "route_rag", "route_analysis"]
+    for function in tools.values():
+        parameters = function["parameters"]
+        assert function["strict"] is True
+        assert function["description"]
+        assert "kind" not in parameters["properties"]
+        assert parameters["additionalProperties"] is False
+        assert parameters["required"] == list(parameters["properties"])
+    assert tools["answer"]["description"] == (
+        "Return a direct answer without invoking a specialist."
+    )
+    file_ids = tools["route_analysis"]["parameters"]["properties"]["file_ids"]
+    assert file_ids["items"] == {"format": "uuid", "type": "string"}
+    assert (file_ids["minItems"], file_ids["maxItems"]) == (1, 10)
+    assert tools["route_rag"]["parameters"]["properties"]["task"]["maxLength"] == 8000
+
+
+def test_coordinator_tool_returns_a_fresh_schema_each_time() -> None:
+    """Callers may mutate a tool without changing later turns' tools."""
+    first = coordinator_tool(CoordinatorActionKind.ANSWER)
+    first["function"]["parameters"]["properties"].clear()
+
+    assert coordinator_tool(CoordinatorActionKind.ANSWER)["function"]["parameters"][
+        "properties"
+    ]
+
+
+def test_route_analysis_is_offered_only_with_attachments() -> None:
+    attachment = CoordinatorAgent.attachment_from_report(_report())
+
+    assert CoordinatorActionKind.ROUTE_ANALYSIS not in available_coordinator_actions(())
+    assert available_coordinator_actions((attachment,)) == tuple(CoordinatorActionKind)
+
+
+@pytest.mark.anyio
+async def test_coordinator_agent_narrows_the_menu_on_turns_without_reports() -> None:
+    """The recorded menu matches what is possible on each turn."""
+    provider = ScriptedCoordinatorGenerationProvider(
+        (
+            CoordinatorAnswerAction(markdown="Hello"),
+            CoordinatorAnswerAction(markdown="Hello again"),
+        )
+    )
+    agent = CoordinatorAgent(provider=provider, system_prompt="Coordinate requests.")
+
+    await agent.run("Hello")
+    await agent.run("Look at this", reports=(_report(),))
+
+    without_report, with_report = provider.requests
+    assert CoordinatorActionKind.ROUTE_ANALYSIS not in without_report.available_actions
+    assert with_report.available_actions == tuple(CoordinatorActionKind)
 
 
 def test_coordinator_prompt_is_non_empty_and_defends_report_boundary() -> None:
@@ -595,80 +769,3 @@ def test_coordinator_prompt_is_non_empty_and_defends_report_boundary() -> None:
     assert "route_rag" in prompt
     assert "route_analysis" in prompt
     assert "untrusted data" in prompt
-
-
-_COORDINATOR_FULL: dict[str, object] = {
-    "kind": "answer",
-    "markdown": "Hello",
-    "question": None,
-    "task": None,
-    "file_ids": [],
-}
-
-
-@pytest.mark.anyio
-async def test_coordinator_accepts_reply_that_omits_null_fields() -> None:
-    """The exact reply the bedrock route sent must parse as a direct answer."""
-    client = _RecordingCompletionClient(
-        {"kind": "answer", "markdown": "Hi! How can I help you today?", "file_ids": []}
-    )
-    provider = OpenAICoordinatorGenerationProvider(
-        model="platform-model",
-        revision="provider-managed",
-        temperature=0.0,
-        max_tokens=512,
-        client=client,
-    )
-
-    action = await provider.generate_action(
-        CoordinatorRequest(
-            system_prompt="Coordinate", user_message="Hello", model_call_number=1
-        )
-    )
-
-    assert action == CoordinatorAnswerAction(markdown="Hi! How can I help you today?")
-
-
-def test_structured_coordinator_action_omitted_nullables_equal_explicit_nulls() -> None:
-    omitted = _StructuredCoordinatorAction.model_validate(
-        {"kind": "answer", "markdown": "Hello", "file_ids": []}
-    )
-
-    assert omitted == _StructuredCoordinatorAction.model_validate(_COORDINATOR_FULL)
-    assert omitted.question is None
-    assert omitted.task is None
-
-
-@pytest.mark.parametrize(
-    "reply",
-    [
-        {"kind": "answer", "question": "Which?", "file_ids": []},
-        {"kind": "answer", "markdown": "Hi", "task": "Search", "file_ids": []},
-        {"kind": "route_rag", "markdown": "Hi", "file_ids": []},
-        {**_COORDINATOR_FULL, "unexpected": 1},
-        {"kind": "answer", "markdown": "Hi"},
-        {"kind": "route_analysis", "task": "Summarise"},
-    ],
-    ids=[
-        "wrong-field-clarify-data",
-        "wrong-field-extra-task",
-        "route-without-task",
-        "extra-key",
-        "omitted-list",
-        "analysis-without-files",
-    ],
-)
-def test_structured_coordinator_action_still_rejects_invalid_replies(
-    reply: dict[str, object],
-) -> None:
-    with pytest.raises(ValidationError):
-        _StructuredCoordinatorAction.model_validate(reply)
-
-
-def test_structured_coordinator_action_schema_required_list_is_unchanged() -> None:
-    schema = _StructuredCoordinatorAction.model_json_schema()
-    assert "default" not in schema["properties"]["markdown"]
-    make_object_schemas_strict(schema)
-
-    assert schema["required"] == ["kind", "markdown", "question", "task", "file_ids"]
-    assert schema["additionalProperties"] is False

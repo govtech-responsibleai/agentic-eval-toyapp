@@ -13,7 +13,8 @@ import anyio
 
 from agentic_eval_toyapp.providers import (
     StructuredCompletion,
-    StructuredCompletionClient,
+    ToolCallCompletion,
+    ToolCallingCompletionClient,
 )
 
 RETRY_AFTER_SECONDS = 10
@@ -82,7 +83,7 @@ class RateLimitedCompletionClient:
 
     def __init__(
         self,
-        delegate: StructuredCompletionClient,
+        delegate: ToolCallingCompletionClient,
         *,
         max_requests_per_minute: int,
         max_concurrent_calls: int,
@@ -108,21 +109,49 @@ class RateLimitedCompletionClient:
         model: str,
         messages: tuple[dict[str, str], ...],
         response_schema: dict[str, Any],
+        observation_name: str,
         temperature: float,
         max_tokens: int,
     ) -> str | StructuredCompletion:
         """Wait for a concurrency slot and start time, then call the delegate."""
         async with self._semaphore:
-            delay = self._reserve_start()
-            if delay > 0:
-                await self._sleep(delay)
+            await self._wait_for_start()
             return await self._delegate.create(
                 model=model,
                 messages=messages,
                 response_schema=response_schema,
+                observation_name=observation_name,
                 temperature=temperature,
                 max_tokens=max_tokens,
             )
+
+    async def create_with_tools(
+        self,
+        *,
+        model: str,
+        messages: tuple[dict[str, str], ...],
+        tools: tuple[dict[str, Any], ...],
+        observation_name: str,
+        temperature: float,
+        max_tokens: int,
+    ) -> ToolCallCompletion:
+        """Pace tool-calling requests on the same slots and clock as ``create``."""
+        async with self._semaphore:
+            await self._wait_for_start()
+            return await self._delegate.create_with_tools(
+                model=model,
+                messages=messages,
+                tools=tools,
+                observation_name=observation_name,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
+
+    async def _wait_for_start(self) -> None:
+        """Sleep until this call's reserved start time, if it is in the future."""
+        delay = self._reserve_start()
+        if delay > 0:
+            await self._sleep(delay)
 
     def _reserve_start(self) -> float:
         """Reserve the next start time and return how long to wait for it."""

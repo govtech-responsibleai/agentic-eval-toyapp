@@ -1,11 +1,9 @@
 """Verify real SDK span lifecycle without network or Langfuse server timing."""
 
 import asyncio
-import json
 import threading
 from collections import Counter
 from datetime import date
-from typing import cast
 from uuid import uuid4
 
 import pytest
@@ -70,7 +68,6 @@ def _recorder() -> tuple[LangfuseCoordinatorTraceRecorder, InMemorySpanExporter]
             environment="test",
             release="test",
             base_metadata={},
-            rag_model_id="scripted",
             client=client,
         ),
         exporter,
@@ -94,20 +91,6 @@ class _Retriever:
                 similarity_score=0.91,
             ),
         )
-
-
-def _assert_prompt_components(
-    span: ReadableSpan, *, system: str, user: str
-) -> dict[str, object]:
-    raw_input = (span.attributes or {}).get("langfuse.observation.input")
-    assert isinstance(raw_input, str)
-    generation_input = json.loads(raw_input)
-    assert isinstance(generation_input, dict)
-    assert generation_input["messages"] == [
-        {"role": "system", "content": system},
-        {"role": "user", "content": user},
-    ]
-    return cast(dict[str, object], generation_input["context"])
 
 
 @pytest.mark.anyio
@@ -140,18 +123,9 @@ async def test_two_direct_turns_are_exported_as_two_complete_sdk_trees() -> None
             by_trace.setdefault(span.context.trace_id, Counter())[span.name] += 1
         assert len(by_trace) == 2
         assert all(
-            names
-            == Counter({"agent-turn": 1, "inspect-input": 1, "coordinator-action": 1})
+            names == Counter({"agent-turn": 1, "inspect-input": 1, "select-route": 1})
             for names in by_trace.values()
         )
-        coordinator_spans = [
-            span for span in spans if span.name == "coordinator-action"
-        ]
-        assert len(coordinator_spans) == 2
-        for span, user_message in zip(
-            coordinator_spans, ("First message", "Second message"), strict=True
-        ):
-            _assert_prompt_components(span, system="Coordinate.", user=user_message)
     finally:
         agent.shutdown()
 
@@ -188,9 +162,9 @@ async def test_rag_route_exports_one_complete_sdk_tree() -> None:
             {
                 "agent-turn": 1,
                 "inspect-input": 1,
-                "coordinator-action": 1,
+                "select-route": 1,
                 "delegate-rag": 1,
-                "model-action": 2,
+                "select-action": 2,
                 "search_knowledge_base": 1,
                 "validate_answer": 1,
                 "return-response": 1,
@@ -199,9 +173,9 @@ async def test_rag_route_exports_one_complete_sdk_tree() -> None:
         assert len({span.context.trace_id for span in spans if span.context}) == 1
         parent_by_name = {
             "inspect-input": "agent-turn",
-            "coordinator-action": "agent-turn",
+            "select-route": "agent-turn",
             "delegate-rag": "agent-turn",
-            "model-action": "delegate-rag",
+            "select-action": "delegate-rag",
             "search_knowledge_base": "delegate-rag",
             "validate_answer": "delegate-rag",
             "return-response": "agent-turn",
@@ -213,13 +187,6 @@ async def test_rag_route_exports_one_complete_sdk_tree() -> None:
             else:
                 assert span.parent is not None
                 assert name_by_id[span.parent.span_id] == parent_by_name[span.name]
-        for span in (item for item in spans if item.name == "model-action"):
-            context = _assert_prompt_components(
-                span,
-                system="Answer policy questions.",
-                user="Explain annual leave",
-            )
-            assert "retrieved_chunks" in context
     finally:
         agent.shutdown()
 
@@ -266,10 +233,10 @@ async def test_analysis_route_exports_one_complete_sdk_tree() -> None:
             {
                 "agent-turn": 1,
                 "inspect-input": 1,
-                "coordinator-action": 1,
+                "select-route": 1,
                 "delegate-analysis": 1,
                 "inspect-content": 1,
-                "analyse-report": 1,
+                "select-analysis": 1,
                 "validate-report-references": 1,
                 "return-response": 1,
             }
@@ -286,25 +253,12 @@ async def test_analysis_route_exports_one_complete_sdk_tree() -> None:
                     if span.name
                     in {
                         "inspect-content",
-                        "analyse-report",
+                        "select-analysis",
                         "validate-report-references",
                     }
                     else "agent-turn"
                 )
                 assert name_by_id[span.parent.span_id] == expected_parent
-        coordinator_span = next(
-            span for span in spans if span.name == "coordinator-action"
-        )
-        _assert_prompt_components(
-            coordinator_span, system="Coordinate.", user="Summarise findings"
-        )
-        analysis_span = next(span for span in spans if span.name == "analyse-report")
-        context = _assert_prompt_components(
-            analysis_span,
-            system="Analyse reports.",
-            user="Summarise findings",
-        )
-        assert "sources" in context
     finally:
         agent.shutdown()
 
@@ -385,9 +339,9 @@ async def test_concurrent_traced_turns_keep_separate_span_trees() -> None:
             {
                 "agent-turn": 1,
                 "inspect-input": 1,
-                "coordinator-action": 1,
+                "select-route": 1,
                 "delegate-rag": 1,
-                "model-action": 2,
+                "select-action": 2,
                 "search_knowledge_base": 1,
                 "validate_answer": 1,
                 "return-response": 1,

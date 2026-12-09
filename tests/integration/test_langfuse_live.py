@@ -452,7 +452,6 @@ def test_coordinator_turn_is_one_retrievable_root_with_nested_rag(
         environment=settings.langfuse_environment,
         release=__version__,
         base_metadata={"test_kind": "coordinator_langfuse_compatibility"},
-        rag_model_id="scripted-generation-fixture",
     )
     rag = RagAgent(
         provider=ScriptedGenerationProvider(

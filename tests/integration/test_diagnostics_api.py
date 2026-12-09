@@ -24,6 +24,7 @@ class _FailingCompletionClient:
         model: str,
         messages: tuple[dict[str, str], ...],
         response_schema: dict[str, Any],
+        observation_name: str,
         temperature: float,
         max_tokens: int,
     ) -> str:

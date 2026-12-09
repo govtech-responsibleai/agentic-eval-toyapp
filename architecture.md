@@ -409,7 +409,7 @@ flowchart LR
     JSON[HTTP JSON] --> Request[SessionMessageRequest]
     CorpusJSON[documents.json] --> Corpus[KnowledgeCorpus]
     ModelJSON[Structured model JSON] --> Action[AgentAction union]
-    CoordinatorJSON[Coordinator model JSON] --> Route[CoordinatorAction union]
+    CoordinatorCall[Coordinator tool call] --> Route[CoordinatorAction union]
     Request --> ModelRequest[ModelRequest context]
     Corpus --> Retrieved[RetrievedChunk candidates]
     Retrieved --> ModelRequest
@@ -820,7 +820,9 @@ The runtime implementations are:
 - `ExtractiveGenerationProvider`: deterministic local provider that searches
   once and returns retrieved chunks verbatim with citations.
 - `OpenAICoordinatorGenerationProvider`: sends combined public conversation and
-  authorized report context through a coordinator-specific strict schema;
+  authorized report context, offers each available action as a strict
+  function-calling tool, and validates the one tool the model calls;
+  `route_analysis` is offered only on turns with a report attached;
 - `DeterministicCoordinatorGenerationProvider`: transparent offline routing
   fixtures for CI and manual development.
 - `OpenAIAnalysisGenerationProvider`: strict answer or clarification actions
@@ -851,11 +853,14 @@ flowchart TD
     Convert --> Agent[Return Search, Clarify, or Answer]
 ```
 
-When standalone RAG Langfuse tracing is enabled, the OpenAI-compatible client
-uses the Langfuse OpenAI wrapper so the external model call appears as a
-generation inside the application-owned `select-action` span. Coordinator
-mode instead creates one application-owned generation per model call beneath
-its `agent-turn` root.
+When Langfuse tracing is enabled, the OpenAI-compatible client uses the
+Langfuse OpenAI drop-in in both agent modes. The drop-in records each model
+call as a generation holding the messages actually sent, with the system prompt
+first, the offered tools when there are any, the model's reply, the model name
+and the provider's token counts. Each generation sits inside a plain
+application-owned span (`select-route`, `select-action` or `select-analysis`)
+that records whether the app accepted the reply, because the drop-in cannot see
+a reply the app rejects after a successful API call.
 
 [Back to component index](#component-index)
 
@@ -1003,15 +1008,18 @@ flowchart TD
     Submit[Submit message] --> Mode{Agent mode}
     Mode -->|Coordinator| Root[agent-turn: AGENT]
     Root --> Inspect[inspect-input: SPAN]
-    Root --> Decision[coordinator-action: GENERATION]
+    Root --> Decision[select-route: SPAN]
+    Decision --> DecisionModel[coordinator-action: GENERATION]
     Decision -.->|Direct answer or clarify| Complete[Root result]
     Root -->|Policy route| Rag[delegate-rag: AGENT]
-    Rag --> RagModel[model-action: GENERATION per call]
+    Rag --> RagSelect[select-action: SPAN per call]
+    RagSelect --> RagModel[model-action: GENERATION]
     Rag --> Search[search_knowledge_base: TOOL if called]
     Rag --> Validate[validate_answer: EVALUATOR]
     Root -->|Report route| Analysis[delegate-analysis: AGENT]
     Analysis --> InspectReport[inspect-content: SPAN]
-    Analysis --> AnalysisModel[analyse-report: GENERATION]
+    Analysis --> AnalysisSelect[select-analysis: SPAN]
+    AnalysisSelect --> AnalysisModel[analyse-report: GENERATION]
     Analysis --> ValidateReport[validate-report-references: EVALUATOR]
     Root --> Return[return-response: SPAN]
     Rag -.-> Return
@@ -1033,24 +1041,27 @@ Coordinator observation contents are:
 |---|---|---|
 | `agent-turn` | Current public user message and history count | Public final response, status, termination reason, action steps, model/search counts, validation findings |
 | `inspect-input` | Number of authorized attachments | File IDs, names, types, byte and extracted-character counts; no report text |
-| `coordinator-action` | Public message/history, available actions, attachment metadata; extracted text only if enabled | Effective structured routing/direct action or safe failure category, model ID and provider-reported token usage when available |
+| `select-route` / `select-action` / `select-analysis` | Offered actions or call context counts; no message text | Accepted action, or a safe failure category with level `ERROR` |
+| `coordinator-action` | Recorded by the drop-in as `{"messages": [...], "tools": [...]}`, with the system prompt first and only the tools offered on that turn | The assistant message with `tool_calls`, model name and provider-reported usage |
 | `delegate-rag` / `delegate-analysis` | Focused task; analysis also includes selected attachment metadata | Specialist result, status, and relevant counts |
-| `model-action` / `analyse-report` | RAG public context and retrieved chunks / report task, locators, and optional extracted source text | Effective structured action or safe failure category, model ID and provider-reported token usage when available |
+| `model-action` / `analyse-report` | Recorded by the drop-in as the list of messages sent, with the system prompt first | The model's structured reply, model name and provider-reported usage |
 | `search_knowledge_base` | Query and `top_k` | Retrieved policy chunks and scores, or safe retrieval error |
 | `validate_answer` / `validate-report-references` | Declared citations or reference count | Deterministic consistency findings |
 | `return-response` | Specialist status | Unchanged public specialist response |
 
 Root provenance records the application version, generation/embedding model
-and revision, corpus version and checksum, and prompt checksums. The complete
-extracted report text is excluded from trace inputs by default; the
-`report_text_exported` flag
-states whether `TOYAPP_LANGFUSE_INCLUDE_REPORT_TEXT=true` enabled it for
-synthetic grounding evaluations. Public answers may still quote report text.
-Original upload bytes, credentials, hidden
-system prompts, private reasoning, expected labels, and controlled-case names
-are not exported. The standalone RAG trace keeps its existing `select-action`
-span and Langfuse OpenAI generation wrapper; coordinator mode records each
-model invocation as one application-owned generation.
+and revision, corpus version and checksum, and prompt checksums. Uploaded
+report text is redacted from model inputs by default. A `mask` function on the
+Langfuse client replaces each attachment's text, page text and source-block
+text with a placeholder that names `TOYAPP_LANGFUSE_INCLUDE_REPORT_TEXT=true`.
+If a user message cannot be parsed, its whole content is replaced. The
+`report_text_exported` flag on the root states whether the setting enabled
+report text for synthetic grounding evaluations. The mask covers only what is
+sent to the models: public answers, and replies the app rejected, may still
+quote report text. Original upload bytes, credentials, private reasoning,
+expected labels, and controlled-case names are not exported. System prompts
+are exported, because they are fixed files in
+`src/agentic_eval_toyapp/prompts/` and are the same in every controlled case.
 
 The opt-in Langfuse live tests exercise standalone and coordinator export and
 retrieval through Langfuse v4 Observations API v2 using the application session

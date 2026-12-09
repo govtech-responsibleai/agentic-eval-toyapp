@@ -64,12 +64,13 @@ class ControlledStructuredCompletionClient:
         model: str,
         messages: tuple[dict[str, str], ...],
         response_schema: dict[str, Any],
+        observation_name: str,
         temperature: float,
         max_tokens: int,
     ) -> str:
         """Make the live call, substitute an answer, and trace only the result."""
         with self._trace_client.start_as_current_observation(
-            name="model-action",
+            name=observation_name,
             as_type="generation",
             input=list(messages),
             metadata={
@@ -98,6 +99,7 @@ class ControlledStructuredCompletionClient:
                     model=model,
                     messages=messages,
                     response_schema=response_schema,
+                    observation_name=observation_name,
                     temperature=temperature,
                     max_tokens=max_tokens,
                 )

@@ -10,7 +10,7 @@ from contextlib import (
     contextmanager,
 )
 from contextvars import ContextVar
-from typing import Any, Protocol, cast
+from typing import Any, Protocol
 
 from langfuse import Langfuse, propagate_attributes
 from pydantic import BaseModel
@@ -18,10 +18,9 @@ from starlette.concurrency import run_in_threadpool
 
 from agentic_eval_toyapp.analysis_models import AnalysisModelRequest
 from agentic_eval_toyapp.diagnostics import (
-    CompletionDiagnostics,
     log_trace_observation,
 )
-from agentic_eval_toyapp.models import AgentTurnResult, ModelRequest, ValidationFinding
+from agentic_eval_toyapp.models import AgentTurnResult, ValidationFinding
 from agentic_eval_toyapp.orchestration_models import (
     CoordinatorAttachment,
     CoordinatorRequest,
@@ -30,7 +29,6 @@ from agentic_eval_toyapp.report_sources import SourceBlock
 from agentic_eval_toyapp.tracing import (
     LangfuseTraceRecorder,
     LangfuseTurnTrace,
-    ModelActionObservation,
     NoOpTurnTrace,
     TurnTrace,
 )
@@ -170,9 +168,6 @@ class NoOpCoordinatorTraceRecorder:
         return None
 
 
-_ACTIVE_GENERATION: ContextVar[Any | None] = ContextVar(
-    "toyapp_active_coordinator_generation", default=None
-)
 _ACTIVE_RAG_TRACE: ContextVar[TurnTrace | None] = ContextVar(
     "toyapp_active_delegated_rag_trace", default=None
 )
@@ -191,32 +186,6 @@ def analysis_trace() -> AnalysisTrace:
     return _ACTIVE_ANALYSIS_TRACE.get() or _NoOpAnalysisTrace()
 
 
-def record_completion_usage(diagnostics: CompletionDiagnostics) -> None:
-    """Attach provider-reported counts to an app-owned generation, if active."""
-    observation = _ACTIVE_GENERATION.get()
-    if observation is None:
-        return
-    usage = {
-        key: value
-        for key, value in (
-            ("input", diagnostics.input_tokens),
-            ("output", diagnostics.output_tokens),
-            ("total", diagnostics.total_tokens),
-        )
-        if value is not None
-    }
-    metadata: dict[str, object] = {}
-    if diagnostics.finish_reason is not None:
-        metadata["finish_reason"] = diagnostics.finish_reason
-    if diagnostics.reasoning_tokens is not None:
-        metadata["reasoning_tokens"] = diagnostics.reasoning_tokens
-    if usage or metadata:
-        values: dict[str, object] = {"metadata": metadata} if metadata else {}
-        if usage:
-            values["usage"] = usage
-        observation.update(**values)
-
-
 class _LangfuseActionObservation:
     def __init__(self, observation: Any) -> None:
         self._observation = observation
@@ -231,35 +200,20 @@ class _LangfuseActionObservation:
 
 
 @contextmanager
-def _generation(
-    client: Langfuse, *, name: str, model: str, input_data: object
+def _wrapping_span(
+    client: Langfuse, *, name: str, input_data: Mapping[str, object]
 ) -> Generator[ActionObservation]:
-    with client.start_as_current_observation(
-        name=name, as_type="generation", model=model, input=input_data
-    ) as observation:
-        token = _ACTIVE_GENERATION.set(observation)
-        try:
-            yield _LangfuseActionObservation(observation)
-        finally:
-            _ACTIVE_GENERATION.reset(token)
+    """Wrap one model call so its outcome is recorded next to the generation.
 
-
-def _generation_input(
-    *, system_prompt: str, user_message: str, context: Mapping[str, object]
-) -> dict[str, object]:
-    """Keep model instructions and the user request distinct in Langfuse.
-
-    The role-labelled messages make the effective prompt directly inspectable by
-    evaluators, while the separate context retains the structured state used to
-    select the action without presenting it as another chat message.
+    The Langfuse OpenAI drop-in records the call itself as a child generation.
+    It cannot see a reply that the app later rejects, because the API call
+    succeeded, so this span records that failure. It is a plain span, not an
+    agent, so METIS credits the generation's tools to the enclosing agent.
     """
-    return {
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_message},
-        ],
-        "context": dict(context),
-    }
+    with client.start_as_current_observation(
+        name=name, as_type="span", input=dict(input_data)
+    ) as observation:
+        yield _LangfuseActionObservation(observation)
 
 
 def _attachment_metadata(attachment: CoordinatorAttachment) -> dict[str, object]:
@@ -273,46 +227,13 @@ def _attachment_metadata(attachment: CoordinatorAttachment) -> dict[str, object]
 
 
 class _LangfuseDelegatedRagTrace(LangfuseTurnTrace):
-    def __init__(
-        self, *, client: Langfuse, root_observation: Any, model_id: str
-    ) -> None:
-        super().__init__(client=client, root_observation=root_observation)
-        self._model_id = model_id
-
-    @contextmanager
-    def model_action(self, request: ModelRequest) -> Generator[ModelActionObservation]:
-        with _generation(
-            self._client,
-            name="model-action",
-            model=self._model_id,
-            input_data=_generation_input(
-                system_prompt=request.system_prompt,
-                user_message=request.user_message,
-                context={
-                    "history": [
-                        item.model_dump(mode="json") for item in request.history
-                    ],
-                    "retrieved_chunks": [
-                        chunk.model_dump(mode="json")
-                        for chunk in request.retrieved_chunks
-                    ],
-                    "available_actions": [
-                        action.value for action in request.available_actions
-                    ],
-                    "model_call_number": request.model_call_number,
-                },
-            ),
-        ) as observation:
-            yield cast(ModelActionObservation, observation)
+    """Reuse the single-agent span shapes beneath ``delegate-rag``."""
 
 
 class _LangfuseAnalysisTrace:
-    def __init__(
-        self, *, client: Langfuse, observation: Any, include_report_text: bool
-    ) -> None:
+    def __init__(self, *, client: Langfuse, observation: Any) -> None:
         self._client = client
         self._observation = observation
-        self._include_report_text = include_report_text
 
     def inspect_content(self, blocks: tuple[SourceBlock, ...]) -> None:
         with self._client.start_as_current_observation(
@@ -337,31 +258,15 @@ class _LangfuseAnalysisTrace:
     def model_action(
         self, request: AnalysisModelRequest, *, model: str
     ) -> Generator[ActionObservation]:
-        sources: list[dict[str, object]] = []
-        for block in request.blocks:
-            source: dict[str, object] = {
-                "file_id": str(block.file_id),
-                "locator": block.locator.model_dump(mode="json"),
-                "characters": len(block.text),
-            }
-            if self._include_report_text:
-                source["text"] = block.text
-            sources.append(source)
-        with _generation(
+        del model
+        with _wrapping_span(
             self._client,
-            name="analyse-report",
-            model=model,
-            input_data=_generation_input(
-                system_prompt=request.system_prompt,
-                user_message=request.task,
-                context={
-                    "history": [
-                        item.model_dump(mode="json") for item in request.history
-                    ],
-                    "sources": sources,
-                    "report_text_exported": self._include_report_text,
-                },
-            ),
+            name="select-analysis",
+            input_data={
+                "source_count": len(request.blocks),
+                "history_message_count": len(request.history),
+                "model_call_number": request.model_call_number,
+            },
         ) as observation:
             yield observation
 
@@ -395,13 +300,9 @@ class _LangfuseCoordinatorTrace:
         *,
         client: Langfuse,
         root: Any,
-        include_report_text: bool,
-        rag_model_id: str,
     ) -> None:
         self._client = client
         self._root = root
-        self._include_report_text = include_report_text
-        self._rag_model_id = rag_model_id
 
     def inspect_input(self, attachments: tuple[CoordinatorAttachment, ...]) -> None:
         with self._client.start_as_current_observation(
@@ -423,31 +324,18 @@ class _LangfuseCoordinatorTrace:
     def model_action(
         self, request: CoordinatorRequest, *, model: str
     ) -> Generator[ActionObservation]:
-        attachments: list[dict[str, object]] = []
-        for attachment in request.attachments:
-            entry = _attachment_metadata(attachment)
-            if self._include_report_text:
-                entry["extracted_text"] = attachment.extracted_text
-            attachments.append(entry)
-        with _generation(
+        del model
+        with _wrapping_span(
             self._client,
-            name="coordinator-action",
-            model=model,
-            input_data=_generation_input(
-                system_prompt=request.system_prompt,
-                user_message=request.user_message,
-                context={
-                    "history": [
-                        item.model_dump(mode="json") for item in request.history
-                    ],
-                    "attachments": attachments,
-                    "available_actions": [
-                        action.value for action in request.available_actions
-                    ],
-                    "model_call_number": request.model_call_number,
-                    "report_text_exported": self._include_report_text,
-                },
-            ),
+            name="select-route",
+            input_data={
+                "available_actions": [
+                    action.value for action in request.available_actions
+                ],
+                "attachment_count": len(request.attachments),
+                "history_message_count": len(request.history),
+                "model_call_number": request.model_call_number,
+            },
         ) as observation:
             yield observation
 
@@ -459,7 +347,6 @@ class _LangfuseCoordinatorTrace:
             trace = _LangfuseDelegatedRagTrace(
                 client=self._client,
                 root_observation=observation,
-                model_id=self._rag_model_id,
             )
             token = _ACTIVE_RAG_TRACE.set(trace)
             try:
@@ -479,11 +366,7 @@ class _LangfuseCoordinatorTrace:
                 "attachments": [_attachment_metadata(a) for a in attachments],
             },
         ) as observation:
-            trace = _LangfuseAnalysisTrace(
-                client=self._client,
-                observation=observation,
-                include_report_text=self._include_report_text,
-            )
+            trace = _LangfuseAnalysisTrace(client=self._client, observation=observation)
             token = _ACTIVE_ANALYSIS_TRACE.set(trace)
             try:
                 yield trace
@@ -531,10 +414,10 @@ class LangfuseCoordinatorTraceRecorder:
         environment: str,
         release: str,
         base_metadata: Mapping[str, str],
-        rag_model_id: str,
         flush_on_turn: bool = True,
     ) -> None:
         self._recorder = LangfuseTraceRecorder(
+            include_report_text=include_report_text,
             public_key=public_key,
             secret_key=secret_key,
             base_url=base_url,
@@ -545,7 +428,6 @@ class LangfuseCoordinatorTraceRecorder:
             client=client,
         )
         self._include_report_text = include_report_text
-        self._rag_model_id = rag_model_id
         self._base_metadata = dict(base_metadata)
         self._release = release
         self._flush_on_turn = flush_on_turn
@@ -592,12 +474,7 @@ class LangfuseCoordinatorTraceRecorder:
                 trace_id=trace_id,
                 observation_id=root_id,
             )
-            trace = _LangfuseCoordinatorTrace(
-                client=self._recorder.client,
-                root=root,
-                include_report_text=self._include_report_text,
-                rag_model_id=self._rag_model_id,
-            )
+            trace = _LangfuseCoordinatorTrace(client=self._recorder.client, root=root)
             try:
                 yield trace
             except Exception:
