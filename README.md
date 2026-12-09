@@ -9,23 +9,6 @@ to demonstrate and regression-test METIS agent evaluation metrics.
 > availability, durability, or support SLA and must not be used to make or
 > automate operational decisions.
 
-### Report text in traces
-
-When Langfuse tracing is on, the text of uploaded reports is redacted from the
-model inputs recorded in each trace. Each removed text is replaced with this
-placeholder:
-
-```text
-[report text redacted before export to Langfuse. Set TOYAPP_LANGFUSE_INCLUDE_REPORT_TEXT=true to include it.]
-```
-
-Redaction covers only what the app sends to the models. The models' answers can
-still quote a report, and so can a reply the app rejects as invalid. For
-grounding evaluations that need the source text, use synthetic reports and set
-`TOYAPP_LANGFUSE_INCLUDE_REPORT_TEXT=true`. The app logs at startup whether
-report text will be exported or redacted. See
-[docs/configuration.md](docs/configuration.md) for details.
-
 ## What it does
 
 Northstar Policy & Report Assistant is a small assistant you can use through a

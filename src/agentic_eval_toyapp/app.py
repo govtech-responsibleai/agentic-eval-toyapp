@@ -50,7 +50,6 @@ from agentic_eval_toyapp.diagnostics import (
     diagnostic_context,
     log_failure,
     log_process_memory,
-    log_report_text_export,
     log_storage_event,
 )
 from agentic_eval_toyapp.embeddings import SentenceTransformerEmbeddingProvider
@@ -297,7 +296,6 @@ def _build_trace_recorder(
         environment=settings.langfuse_environment,
         release=__version__,
         flush_on_turn=settings.langfuse_flush_on_turn,
-        include_report_text=settings.langfuse_include_report_text,
         base_metadata={
             "application": "agentic-eval-toyapp",
             "app_version": __version__,
@@ -419,16 +417,12 @@ def _build_coordinator_agent(
     if settings.langfuse_enabled:
         public_key, secret_key, langfuse_url = settings.require_langfuse_configuration()
         corpus = load_corpus()
-        # This creates the project's first Langfuse client, which fixes its
-        # report-text mask. No model call can run before the app finishes
-        # starting, so the drop-in always finds this masked client.
         trace_recorder = LangfuseCoordinatorTraceRecorder(
             public_key=public_key,
             secret_key=secret_key,
             base_url=langfuse_url,
             environment=settings.langfuse_environment,
             release=__version__,
-            include_report_text=settings.langfuse_include_report_text,
             flush_on_turn=settings.langfuse_flush_on_turn,
             base_metadata={
                 "application": "agentic-eval-toyapp",
@@ -447,7 +441,6 @@ def _build_coordinator_agent(
                 ).hexdigest(),
             },
         )
-        log_report_text_export(exported=settings.langfuse_include_report_text)
     return CoordinatorAgent(
         provider=provider,
         system_prompt=load_coordinator_prompt(),

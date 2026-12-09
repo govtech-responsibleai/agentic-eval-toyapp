@@ -45,7 +45,6 @@ from agentic_eval_toyapp.providers import (
 )
 from agentic_eval_toyapp.report_sources import SourceBlock, source_blocks
 from agentic_eval_toyapp.structured_models import NullableOmittedAsNone
-from agentic_eval_toyapp.trace_masking import SOURCE_BLOCK_TEXT_KEY, SOURCE_BLOCKS_KEY
 
 DEFAULT_ANALYSIS_PROMPT_PATH = Path(__file__).parent / "prompts" / "analysis.md"
 
@@ -187,11 +186,11 @@ class OpenAIAnalysisGenerationProvider:
             "conversation_history": [
                 message.model_dump(mode="json") for message in request.history
             ],
-            SOURCE_BLOCKS_KEY: [
+            "source_blocks": [
                 {
                     "file_id": str(block.file_id),
                     "locator": block.locator.model_dump(mode="json"),
-                    SOURCE_BLOCK_TEXT_KEY: block.text,
+                    "text": block.text,
                 }
                 for block in request.blocks
             ],

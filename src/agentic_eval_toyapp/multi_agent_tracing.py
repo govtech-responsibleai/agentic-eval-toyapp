@@ -406,7 +406,6 @@ class LangfuseCoordinatorTraceRecorder:
     def __init__(
         self,
         *,
-        include_report_text: bool = False,
         client: Langfuse | None = None,
         public_key: str,
         secret_key: str,
@@ -417,7 +416,6 @@ class LangfuseCoordinatorTraceRecorder:
         flush_on_turn: bool = True,
     ) -> None:
         self._recorder = LangfuseTraceRecorder(
-            include_report_text=include_report_text,
             public_key=public_key,
             secret_key=secret_key,
             base_url=base_url,
@@ -427,7 +425,6 @@ class LangfuseCoordinatorTraceRecorder:
             flush_on_turn=flush_on_turn,
             client=client,
         )
-        self._include_report_text = include_report_text
         self._base_metadata = dict(base_metadata)
         self._release = release
         self._flush_on_turn = flush_on_turn
@@ -460,10 +457,7 @@ class LangfuseCoordinatorTraceRecorder:
                 name="agent-turn",
                 as_type="agent",
                 input=user_message,
-                metadata={
-                    "history_message_count": history_message_count,
-                    "report_text_exported": self._include_report_text,
-                },
+                metadata={"history_message_count": history_message_count},
             ) as root,
         ):
             trace_id = self._recorder.client.get_current_trace_id()

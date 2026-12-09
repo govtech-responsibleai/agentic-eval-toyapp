@@ -476,3 +476,14 @@ def test_session_memory_budget_rejects_non_positive_values(
 
     with pytest.raises(ValidationError):
         AppSettings()
+
+
+def test_settings_ignore_removed_include_report_text_variable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Existing deployments may still set the removed variable, so it is ignored."""
+    monkeypatch.setenv("TOYAPP_LANGFUSE_INCLUDE_REPORT_TEXT", "true")
+
+    settings = AppSettings()
+
+    assert not hasattr(settings, "langfuse_include_report_text")

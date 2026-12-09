@@ -50,7 +50,6 @@ from agentic_eval_toyapp.providers import (
     make_object_schemas_strict,
 )
 from agentic_eval_toyapp.reports import StoredReport
-from agentic_eval_toyapp.trace_masking import ATTACHMENTS_KEY
 
 DEFAULT_COORDINATOR_PROMPT_PATH = Path(__file__).parent / "prompts" / "coordinator.md"
 _COORDINATOR_ACTION_ADAPTER: TypeAdapter[CoordinatorAction] = TypeAdapter(
@@ -224,7 +223,7 @@ class OpenAICoordinatorGenerationProvider:
             "conversation_history": [
                 message.model_dump(mode="json") for message in request.history
             ],
-            ATTACHMENTS_KEY: [
+            "attachments": [
                 attachment.model_dump(mode="json") for attachment in request.attachments
             ],
             "model_call_number": request.model_call_number,

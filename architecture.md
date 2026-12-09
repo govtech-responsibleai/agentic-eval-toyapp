@@ -1053,15 +1053,9 @@ Coordinator observation contents are:
 | `return-response` | Specialist status | Unchanged public specialist response |
 
 Root provenance records the application version, generation/embedding model
-and revision, corpus version and checksum, and prompt checksums. Uploaded
-report text is redacted from model inputs by default. A `mask` function on the
-Langfuse client replaces each attachment's text, page text and source-block
-text with a placeholder that names `TOYAPP_LANGFUSE_INCLUDE_REPORT_TEXT=true`.
-If a user message cannot be parsed, its whole content is replaced. The
-`report_text_exported` flag on the root states whether the setting enabled
-report text for synthetic grounding evaluations. The mask covers only what is
-sent to the models: public answers, and replies the app rejected, may still
-quote report text. Original upload bytes, credentials, private reasoning,
+and revision, corpus version and checksum, and prompt checksums. Traces record
+model inputs in full, including uploaded report text, so use synthetic reports
+when Langfuse is on. Original upload bytes, credentials, private reasoning,
 expected labels, and controlled-case names are not exported. System prompts
 are exported, because they are fixed files in
 `src/agentic_eval_toyapp/prompts/` and are the same in every controlled case.

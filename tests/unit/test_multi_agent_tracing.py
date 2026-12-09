@@ -14,6 +14,7 @@ from langfuse import Langfuse
 from starlette.testclient import TestClient
 
 import agentic_eval_toyapp.multi_agent_tracing as tracing_module
+import agentic_eval_toyapp.tracing as base_tracing_module
 from agentic_eval_toyapp.agent import RagAgent, RagSpecialistAdapter
 from agentic_eval_toyapp.analysis import (
     DeterministicAnalysisGenerationProvider,
@@ -145,9 +146,7 @@ def _report() -> StoredReport:
     )
 
 
-def _recorder(
-    client: _Client, *, include_report_text: bool = False
-) -> LangfuseCoordinatorTraceRecorder:
+def _recorder(client: _Client) -> LangfuseCoordinatorTraceRecorder:
     return LangfuseCoordinatorTraceRecorder(
         public_key="public",
         secret_key="secret",
@@ -155,7 +154,6 @@ def _recorder(
         environment="test",
         release="0.1.0",
         base_metadata={"corpus_sha256": "a" * 64},
-        include_report_text=include_report_text,
         client=cast(Langfuse, client),
     )
 
@@ -360,10 +358,7 @@ async def test_rag_route_has_one_nested_specialist_and_search_tool() -> None:
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("include_report_text", [False, True])
-async def test_analysis_route_spans_never_hold_report_text(
-    include_report_text: bool,
-) -> None:
+async def test_analysis_route_spans_never_hold_report_text() -> None:
     client = _Client()
     report = _report()
     agent = CoordinatorAgent(
@@ -380,7 +375,7 @@ async def test_analysis_route_spans_never_hold_report_text(
             provider=DeterministicAnalysisGenerationProvider(),
             system_prompt="Analyse reports.",
         ),
-        trace_recorder=_recorder(client, include_report_text=include_report_text),
+        trace_recorder=_recorder(client),
     )
 
     result = await agent.run(
@@ -409,13 +404,33 @@ async def test_analysis_route_spans_never_hold_report_text(
         "history_message_count": 0,
         "model_call_number": 1,
     }
-    # Report text reaches Langfuse only through the drop-in's generations,
-    # where the mask applies. The app's own observations never carry it.
+    # Report text reaches Langfuse only through the drop-in's generations. The
+    # app's own observations never carry it, so they stay small.
     observation_data = str(
         [(item.input, item.metadata) for item in client.observations]
     )
     assert report.extracted_text not in observation_data
-    assert (
-        cast(dict[str, Any], client.observations[0].metadata)["report_text_exported"]
-        is include_report_text
+
+
+def test_coordinator_trace_recorder_creates_its_client_without_a_mask(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The coordinator recorder builds its client through the base recorder."""
+    captured: list[dict[str, object]] = []
+
+    def fake_langfuse(**values: object) -> object:
+        captured.append(values)
+        return object()
+
+    monkeypatch.setattr(base_tracing_module, "Langfuse", fake_langfuse)
+    LangfuseCoordinatorTraceRecorder(
+        public_key="pk",
+        secret_key="sk",
+        base_url="https://langfuse.invalid",
+        environment="test",
+        release="test",
+        base_metadata={},
     )
+
+    assert len(captured) == 1
+    assert "mask" not in captured[0]
