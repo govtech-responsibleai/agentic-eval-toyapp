@@ -667,6 +667,7 @@ async def test_live_provider_rejects_a_tool_that_was_not_offered(
         await _live_provider(client).generate_action(_request())
 
     assert raised.value.code == "unavailable_action"
+    assert raised.value.completion == CompletionDiagnostics(finish_reason="tool_calls")
     assert "code=unavailable_action" in caplog.text
     assert "finish_reason=tool_calls" in caplog.text
 

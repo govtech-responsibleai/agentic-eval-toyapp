@@ -8,6 +8,7 @@ from pathlib import Path
 
 from agentic_eval_toyapp.diagnostics import log_failure
 from agentic_eval_toyapp.models import (
+    SEARCH_TOOL_NAME,
     AgentAction,
     AgentActionKind,
     AgentActionSummary,
@@ -232,8 +233,9 @@ class RagAgent:
                 repair_used = True
                 repair_pending = True
                 action_feedback = (
-                    "The previous response did not match the required action schema. "
-                    "Return exactly one valid action using only the available actions."
+                    "The previous response was not a valid action. Call "
+                    f"{SEARCH_TOOL_NAME} if it is offered, or return one reply "
+                    "that matches the response schema."
                 )
                 continue
             except GenerationProviderError:
@@ -312,7 +314,7 @@ class RagAgent:
                     log_failure(
                         event="retrieval",
                         agent="rag",
-                        operation="search_knowledge_base",
+                        operation=SEARCH_TOOL_NAME,
                         code="retrieval_error",
                         attempt=searches,
                         error=error,

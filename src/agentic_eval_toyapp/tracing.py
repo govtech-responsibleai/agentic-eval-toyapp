@@ -16,6 +16,7 @@ from starlette.concurrency import run_in_threadpool
 
 from agentic_eval_toyapp.diagnostics import log_failure
 from agentic_eval_toyapp.models import (
+    SEARCH_TOOL_NAME,
     AgentAction,
     AgentTurnResult,
     ModelRequest,
@@ -223,7 +224,7 @@ class LangfuseTurnTrace:
         else:
             output = [result.model_dump(mode="json") for result in results]
         with self._client.start_as_current_observation(
-            name="search_knowledge_base",
+            name=SEARCH_TOOL_NAME,
             as_type="tool",
             input={"query": query, "top_k": top_k},
         ) as observation:

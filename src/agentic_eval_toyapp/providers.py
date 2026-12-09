@@ -667,7 +667,7 @@ class OpenAIChatGenerationProvider:
         cause: Exception | None = None,
     ) -> InvalidGenerationActionError:
         """Log a repairable model mistake and return the error to raise."""
-        error = InvalidGenerationActionError(message, code=code)
+        error = InvalidGenerationActionError(message, code=code, completion=completion)
         log_provider_failure(
             agent="rag",
             model=self._model_id,
