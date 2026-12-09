@@ -3,12 +3,13 @@
 import json
 from collections.abc import Generator
 from contextlib import contextmanager
+from typing import Any, cast
 
 import pytest
 from trace_cases.controlled_client import ControlledStructuredCompletionClient
 
 from agentic_eval_toyapp.diagnostics import CompletionDiagnostics
-from agentic_eval_toyapp.providers import StructuredCompletion
+from agentic_eval_toyapp.providers import StructuredCompletion, ToolCallCompletion
 
 
 class _StaticCompletionClient:
@@ -29,6 +30,11 @@ class _StaticCompletionClient:
         if self._response is None:
             raise AssertionError("test response is missing")
         return self._response
+
+    async def create_tool_or_reply(
+        self, **values: object
+    ) -> str | StructuredCompletion | ToolCallCompletion:
+        return await self.create(**values)
 
 
 class _RecordingObservation:
@@ -77,8 +83,6 @@ async def test_answer_is_substituted_before_the_effective_generation_is_traced()
     original = json.dumps(
         {
             "kind": "answer",
-            "query": None,
-            "top_k": None,
             "question": None,
             "markdown": "Original live answer",
             "citations": ["UNSUPPORTED#1"],
@@ -142,8 +146,6 @@ async def test_controlled_client_accepts_metadata_bearing_live_response() -> Non
     original = json.dumps(
         {
             "kind": "answer",
-            "query": None,
-            "top_k": None,
             "question": None,
             "markdown": "Original answer",
             "citations": [],
@@ -173,19 +175,7 @@ async def test_controlled_client_accepts_metadata_bearing_live_response() -> Non
         "not-json",
         json.dumps(
             {
-                "kind": "search",
-                "query": "policy search",
-                "top_k": 3,
-                "question": None,
-                "markdown": None,
-                "citations": [],
-            }
-        ),
-        json.dumps(
-            {
                 "kind": "clarify",
-                "query": None,
-                "top_k": None,
                 "question": "What do you mean?",
                 "markdown": None,
                 "citations": [],
@@ -194,7 +184,7 @@ async def test_controlled_client_accepts_metadata_bearing_live_response() -> Non
     ],
 )
 async def test_non_answer_responses_pass_through_unchanged(response: str) -> None:
-    """Search, clarification, and invalid responses must retain normal behavior."""
+    """Clarification and invalid responses must retain normal behavior."""
     client = ControlledStructuredCompletionClient(
         delegate=_StaticCompletionClient(response=response),
         trace_client=_RecordingTraceClient(),
@@ -238,3 +228,88 @@ def test_blank_replacement_is_rejected() -> None:
             trace_client=_RecordingTraceClient(),
             replacement_markdown="   ",
         )
+
+
+async def _create_tool_or_reply(
+    client: ControlledStructuredCompletionClient,
+) -> str | ToolCallCompletion:
+    return await client.create_tool_or_reply(
+        model="example-model",
+        messages=({"role": "user", "content": "User input"},),
+        tools=({"type": "function", "function": {"name": "search_knowledge_base"}},),
+        response_schema={"type": "object"},
+        observation_name="model-action",
+        temperature=0.0,
+        max_tokens=128,
+    )
+
+
+@pytest.mark.anyio
+async def test_tool_calls_pass_through_and_the_offered_tools_are_traced() -> None:
+    """Only answers are substituted, and the generation shows the tools offered."""
+    search = ToolCallCompletion(
+        name="search_knowledge_base",
+        arguments='{"query":"leave","top_k":3}',
+        diagnostics=CompletionDiagnostics(finish_reason="tool_calls"),
+    )
+    trace_client = _RecordingTraceClient()
+    client = ControlledStructuredCompletionClient(
+        delegate=_StaticCompletionClient(response=cast(Any, search)),
+        trace_client=trace_client,
+        replacement_markdown="Controlled effective answer",
+    )
+
+    assert await _create_tool_or_reply(client) is search
+    assert trace_client.starts[0]["input"] == {
+        "messages": [{"role": "user", "content": "User input"}],
+        "tools": [{"type": "function", "function": {"name": "search_knowledge_base"}}],
+    }
+    assert cast(dict[str, Any], trace_client.starts[0]["metadata"])["operation"] == (
+        "tool_or_reply_selection"
+    )
+    assert trace_client.observations[0].updates == [
+        {
+            "output": {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "type": "function",
+                        "function": {
+                            "name": "search_knowledge_base",
+                            "arguments": '{"query":"leave","top_k":3}',
+                        },
+                    }
+                ],
+            }
+        }
+    ]
+    assert client.captures[0].altered is False
+
+
+@pytest.mark.anyio
+async def test_answer_replies_are_substituted_on_the_tool_or_reply_call() -> None:
+    """The seam is unchanged: an answer reply is rewritten before it is traced."""
+    original = json.dumps(
+        {
+            "kind": "answer",
+            "question": None,
+            "markdown": "Original live answer",
+            "citations": ["UNSUPPORTED#1"],
+        }
+    )
+    trace_client = _RecordingTraceClient()
+    client = ControlledStructuredCompletionClient(
+        delegate=_StaticCompletionClient(response=original),
+        trace_client=trace_client,
+        replacement_markdown="Controlled effective answer",
+    )
+
+    effective = await _create_tool_or_reply(client)
+
+    assert isinstance(effective, str)
+    assert json.loads(effective)["markdown"] == "Controlled effective answer"
+    assert client.captures[0].altered is True
+    assert "Original live answer" not in json.dumps(
+        trace_client.observations[0].updates
+    )

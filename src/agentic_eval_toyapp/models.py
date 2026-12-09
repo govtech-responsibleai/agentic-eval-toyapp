@@ -193,6 +193,12 @@ class AgentActionKind(StrEnum):
     ANSWER = "answer"
 
 
+# The model is offered search under the same name as the tool observation that
+# records an executed search, so trace readers can link what was offered to
+# what ran.
+SEARCH_TOOL_NAME = "search_knowledge_base"
+
+
 class SearchAction(ApiModel):
     """Request semantic retrieval for one focused query."""
 
@@ -249,6 +255,8 @@ class ModelRequest(ApiModel):
             raise ValueError("at least one available action is required")
         if len(self.available_actions) != len(set(self.available_actions)):
             raise ValueError("available actions must be unique")
+        if set(self.available_actions) == {AgentActionKind.SEARCH}:
+            raise ValueError("an answer or clarify action must be available")
         if (
             AgentActionKind.SEARCH in self.available_actions
             and self.remaining_searches == 0

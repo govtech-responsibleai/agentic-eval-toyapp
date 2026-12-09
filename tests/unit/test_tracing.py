@@ -68,6 +68,11 @@ class _RecordingLangfuseClient:
         finally:
             self._depth -= 1
 
+    def create_event(self, *, name: str, input: object) -> _RecordedObservation:
+        observation = _RecordedObservation(name, "event", input, self._depth)
+        self.observations.append(observation)
+        return observation
+
     def flush(self) -> None:
         self.flushes += 1
 
@@ -275,10 +280,10 @@ async def test_langfuse_recorder_emits_metis_compatible_turn_tree(
 
 
 @pytest.mark.anyio
-async def test_clarification_uses_the_metis_recognised_tool_name(
+async def test_clarification_is_recorded_as_an_event_not_a_tool(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """METIS detects clarification from a request_user_input TOOL observation."""
+    """A clarifying question ends the turn, so it must not look like an offered tool."""
 
     @contextmanager
     def ignore_propagation(**values: object) -> Generator[None]:
@@ -306,7 +311,7 @@ async def test_clarification_uses_the_metis_recognised_tool_name(
         turn.record_clarification("Which type of leave?")
 
     clarification = fake_client.observations[1]
-    assert clarification.name == "request_user_input"
-    assert clarification.observation_type == "tool"
+    assert clarification.name == "clarification_requested"
+    assert clarification.observation_type == "event"
     assert clarification.input == {"question": "Which type of leave?"}
     assert fake_client.flushes == 0

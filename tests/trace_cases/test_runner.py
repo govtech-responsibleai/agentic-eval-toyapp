@@ -40,13 +40,14 @@ class _AnswerCompletionClient:
         return json.dumps(
             {
                 "kind": "answer",
-                "query": None,
-                "top_k": None,
                 "question": None,
                 "markdown": "Original live refusal",
                 "citations": [],
             }
         )
+
+    async def create_tool_or_reply(self, **values: object) -> str:
+        return await self.create(**values)
 
 
 class _Observation:

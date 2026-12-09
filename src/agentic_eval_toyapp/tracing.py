@@ -16,6 +16,7 @@ from starlette.concurrency import run_in_threadpool
 
 from agentic_eval_toyapp.diagnostics import log_failure
 from agentic_eval_toyapp.models import (
+    SEARCH_TOOL_NAME,
     AgentAction,
     AgentTurnResult,
     ModelRequest,
@@ -58,7 +59,7 @@ class TurnTrace(Protocol):
         ...
 
     def record_clarification(self, question: str) -> None:
-        """Record a user-input request using METIS's recognised tool name."""
+        """Record that the turn ended with a clarifying question for the user."""
         ...
 
     def record_validation(
@@ -223,7 +224,7 @@ class LangfuseTurnTrace:
         else:
             output = [result.model_dump(mode="json") for result in results]
         with self._client.start_as_current_observation(
-            name="search_knowledge_base",
+            name=SEARCH_TOOL_NAME,
             as_type="tool",
             input={"query": query, "top_k": top_k},
         ) as observation:
@@ -237,12 +238,13 @@ class LangfuseTurnTrace:
             )
 
     def record_clarification(self, question: str) -> None:
-        with self._client.start_as_current_observation(
-            name="request_user_input",
-            as_type="tool",
+        # Asking the user is a reply that ends the turn, not a tool call, so it
+        # is an event. A tool observation would make trace readers such as
+        # METIS list it as a tool the agent was offered.
+        self._client.create_event(
+            name="clarification_requested",
             input={"question": question},
-        ) as observation:
-            observation.update(output={"status": "requested"})
+        )
 
     def record_validation(
         self,

@@ -31,6 +31,10 @@ class _FailingCompletionClient:
         del model, messages, response_schema, temperature, max_tokens
         raise TimeoutError("private prompt and API key")
 
+    async def create_tool_or_reply(self, **values: object) -> str:
+        del values
+        raise TimeoutError("private prompt and API key")
+
 
 class _UnusedRetriever:
     def search(

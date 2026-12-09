@@ -148,7 +148,10 @@ class _Harness:
 
 
 def _harness(
-    replies: list[dict[str, Any]], *, include_report_text: bool = False
+    replies: list[dict[str, Any]],
+    *,
+    include_report_text: bool = False,
+    max_searches: int = 2,
 ) -> _Harness:
     """Build the coordinator, both specialists and the real tracing stack."""
     public_key = f"pk-lf-test-{uuid4()}"
@@ -186,6 +189,7 @@ def _harness(
         ),
         retriever=AsyncRetriever(_Retriever(), CapacityLimiter(1)),
         system_prompt="Answer policy questions.",
+        max_searches=max_searches,
     )
     analysis = ReportAnalysisAgent(
         provider=OpenAIAnalysisGenerationProvider(
@@ -276,21 +280,10 @@ def _analysis_answer(file_id: str) -> dict[str, object]:
 def _rag_turn_replies() -> list[dict[str, Any]]:
     return [
         _tool_reply("route_rag", {"task": "Explain annual leave"}),
-        _content_reply(
-            {
-                "kind": "search",
-                "query": "annual leave",
-                "top_k": 3,
-                "question": None,
-                "markdown": None,
-                "citations": [],
-            }
-        ),
+        _tool_reply("search_knowledge_base", {"query": "annual leave", "top_k": 3}),
         _content_reply(
             {
                 "kind": "answer",
-                "query": None,
-                "top_k": None,
                 "question": None,
                 "markdown": "Employees receive 18 days. [LEAVE-001#1]",
                 "citations": ["LEAVE-001#1"],
@@ -351,14 +344,60 @@ async def test_generations_nest_under_plain_wrapping_spans(
     for generation in model_actions:
         assert harness.parent_name(generation) == "select-action"
         recorded_input = _attribute(generation, "input")
-        assert isinstance(recorded_input, list)
-        assert recorded_input[0] == {
+        assert recorded_input["messages"][0] == {
             "role": "system",
             "content": "Answer policy questions.",
         }
     for span in harness.named("select-action"):
         assert _attribute(span, "type") == "span"
         assert harness.parent_name(span) == "delegate-rag"
+
+
+@pytest.mark.anyio
+async def test_rag_generations_record_search_as_an_offered_tool(
+    harnesses: list[_Harness],
+) -> None:
+    """METIS reads the RAG specialist's options from the tools list on each call."""
+    harness = _harness(_rag_turn_replies())
+    harnesses.append(harness)
+
+    await harness.agent.run("How much annual leave?", session_id="s-rag")
+
+    search_call, answer_call = harness.named("model-action")
+    for generation in (search_call, answer_call):
+        recorded_input = _attribute(generation, "input")
+        assert [tool["function"]["name"] for tool in recorded_input["tools"]] == [
+            "search_knowledge_base"
+        ]
+    search_output = _attribute(search_call, "output")
+    assert search_output["tool_calls"][0]["function"]["name"] == (
+        "search_knowledge_base"
+    )
+    answer_output = _attribute(answer_call, "output")
+    assert json.loads(answer_output["content"])["kind"] == "answer"
+    assert not answer_output.get("tool_calls")
+    rag_requests = harness.gateway.requests[1:]
+    assert all(request["tool_choice"] == "auto" for request in rag_requests)
+    assert all("response_format" in request for request in rag_requests)
+    (search,) = harness.named("search_knowledge_base")
+    assert _attribute(search, "type") == "tool"
+
+
+@pytest.mark.anyio
+async def test_rag_generation_offers_no_tools_once_the_search_limit_is_spent(
+    harnesses: list[_Harness],
+) -> None:
+    """The trace shows the menu shrinking, so a judge sees search was unavailable."""
+    harness = _harness(_rag_turn_replies(), max_searches=1)
+    harnesses.append(harness)
+
+    await harness.agent.run("How much annual leave?", session_id="s-rag")
+
+    search_call, answer_call = harness.named("model-action")
+    assert "tools" in _attribute(search_call, "input")
+    answer_input = _attribute(answer_call, "input")
+    assert isinstance(answer_input, list)
+    assert "tools" not in harness.gateway.requests[2]
 
 
 @pytest.mark.anyio

@@ -12,6 +12,7 @@ from pydantic import ValidationError
 import agentic_eval_toyapp.providers as providers_module
 from agentic_eval_toyapp.diagnostics import CompletionDiagnostics
 from agentic_eval_toyapp.models import (
+    SEARCH_TOOL_NAME,
     AgentActionKind,
     AnswerAction,
     ClarifyAction,
@@ -31,9 +32,11 @@ from agentic_eval_toyapp.providers import (
     OpenAICompatibleChatClient,
     ScriptedGenerationProvider,
     StructuredCompletion,
-    StructuredCompletionClient,
-    _StructuredAgentAction,  # pyright: ignore[reportPrivateUsage]
+    ToolCallCompletion,
+    ToolOrReplyCompletionClient,
+    _StructuredAgentReply,  # pyright: ignore[reportPrivateUsage]
     make_object_schemas_strict,
+    search_tool,
 )
 
 
@@ -164,7 +167,7 @@ async def test_empty_live_completion_logs_finish_reason_and_reported_usage(
                 choices=[
                     SimpleNamespace(
                         finish_reason="length",
-                        message=SimpleNamespace(content=None),
+                        message=SimpleNamespace(content=None, tool_calls=None),
                     )
                 ],
                 usage=SimpleNamespace(
@@ -353,21 +356,34 @@ async def test_extractive_provider_fails_when_no_search_remains() -> None:
         await provider.generate_action(request)
 
 
+_ANSWER_REPLY = (
+    '{"kind":"answer","question":null,"markdown":"Leave is 18 days.","citations":[]}'
+)
+
+
 class _RecordingCompletionClient:
+    """Record each call and reply with fixed content or a fixed tool call."""
+
     def __init__(
         self,
-        response: str = (
-            '{"kind":"search","query":"leave policy","top_k":6,"question":null,'
-            '"markdown":null,"citations":[]}'
-        ),
+        response: str = _ANSWER_REPLY,
         *,
+        tool_call: ToolCallCompletion | None = None,
         error: Exception | None = None,
         diagnostics: CompletionDiagnostics | None = None,
     ) -> None:
         self.response = response
+        self.tool_call = tool_call
         self.error = error
         self.diagnostics = diagnostics
         self.calls: list[dict[str, object]] = []
+
+    def _reply(self) -> str | StructuredCompletion:
+        if self.error is not None:
+            raise self.error
+        if self.diagnostics is not None:
+            return StructuredCompletion(self.response, self.diagnostics)
+        return self.response
 
     async def create(
         self,
@@ -381,22 +397,57 @@ class _RecordingCompletionClient:
     ) -> str | StructuredCompletion:
         self.calls.append(
             {
+                "method": "create",
                 "model": model,
                 "messages": messages,
                 "response_schema": response_schema,
+                "observation_name": observation_name,
                 "temperature": temperature,
                 "max_tokens": max_tokens,
             }
         )
-        if self.error is not None:
-            raise self.error
-        if self.diagnostics is not None:
-            return StructuredCompletion(self.response, self.diagnostics)
-        return self.response
+        return self._reply()
+
+    async def create_tool_or_reply(
+        self,
+        *,
+        model: str,
+        messages: tuple[dict[str, str], ...],
+        tools: tuple[dict[str, Any], ...],
+        response_schema: dict[str, Any],
+        observation_name: str,
+        temperature: float,
+        max_tokens: int,
+    ) -> str | StructuredCompletion | ToolCallCompletion:
+        self.calls.append(
+            {
+                "method": "create_tool_or_reply",
+                "model": model,
+                "messages": messages,
+                "tools": tools,
+                "response_schema": response_schema,
+                "observation_name": observation_name,
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+            }
+        )
+        if self.tool_call is not None and self.error is None:
+            return self.tool_call
+        return self._reply()
+
+
+def _search_call(
+    arguments: str, *, name: str = "search_knowledge_base"
+) -> ToolCallCompletion:
+    return ToolCallCompletion(
+        name=name,
+        arguments=arguments,
+        diagnostics=CompletionDiagnostics(finish_reason="tool_calls"),
+    )
 
 
 def _live_provider(
-    client: StructuredCompletionClient,
+    client: ToolOrReplyCompletionClient,
 ) -> OpenAIChatGenerationProvider:
     return OpenAIChatGenerationProvider(
         api_key="test-key-not-used",
@@ -411,11 +462,11 @@ def _live_provider(
 
 
 @pytest.mark.anyio
-async def test_live_provider_sends_complete_context_and_parses_structured_action() -> (
-    None
-):
-    """The live boundary should preserve public context and return one action."""
-    client = _RecordingCompletionClient()
+async def test_live_provider_offers_search_as_a_tool_and_parses_the_call() -> None:
+    """When search is available, it is offered as a tool next to the reply schema."""
+    client = _RecordingCompletionClient(
+        tool_call=_search_call('{"query":"leave policy","top_k":6}')
+    )
     provider = _live_provider(client)
     history = (
         ConversationMessage(role=ConversationRole.USER, content="Earlier question"),
@@ -436,16 +487,19 @@ async def test_live_provider_sends_complete_context_and_parses_structured_action
     assert provider.model_id == "platform-model"
     assert provider.revision == "revision-7"
     call = client.calls[0]
+    assert call["method"] == "create_tool_or_reply"
+    assert call["observation_name"] == "model-action"
     assert call["model"] == "platform-model"
     assert call["temperature"] == 0.0
     assert call["max_tokens"] == 512
+    assert call["tools"] == (search_tool(),)
     messages = cast(tuple[dict[str, str], ...], call["messages"])
     assert messages[0] == {
         "role": "system",
         "content": "Search before answering.",
     }
     context = json.loads(messages[1]["content"])
-    assert context["available_actions"] == ["search", "clarify", "answer"]
+    assert "available_actions" not in context
     assert context["action_feedback"] is None
     assert context["user_message"] == "休暇について教えてください"
     assert context["conversation_history"] == [
@@ -462,21 +516,47 @@ async def test_live_provider_sends_complete_context_and_parses_structured_action
     }
     schema = cast(dict[str, Any], call["response_schema"])
     assert schema["additionalProperties"] is False
-    assert schema["required"] == [
-        "kind",
-        "query",
-        "top_k",
-        "question",
-        "markdown",
-        "citations",
-    ]
+    assert schema["required"] == ["kind", "question", "markdown", "citations"]
+    definitions = cast(dict[str, Any], schema["$defs"])
+    assert definitions["AgentActionKind"]["enum"] == ["clarify", "answer"]
+
+
+def test_search_tool_is_a_strict_function_named_after_the_search_observation() -> None:
+    """The tool name matches the tool observation that records an executed search."""
+    assert search_tool() == {
+        "type": "function",
+        "function": {
+            "name": SEARCH_TOOL_NAME,
+            "description": "Search the policy knowledge base with one focused query.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "One focused search query.",
+                    },
+                    "top_k": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 8,
+                        "description": "How many chunks to return, from 1 to 8.",
+                    },
+                },
+                "required": ["query", "top_k"],
+                "additionalProperties": False,
+            },
+            "strict": True,
+        },
+    }
+    assert SEARCH_TOOL_NAME == "search_knowledge_base"
 
 
 @pytest.mark.anyio
 async def test_live_provider_accepts_model_generated_zero_evidence_response() -> None:
-    """Irrelevant candidates can lead to an uncited observable response."""
+    """Irrelevant candidates can lead to an uncited reply instead of a search."""
     client = _RecordingCompletionClient(
-        '{"kind":"answer","query":null,"top_k":null,"question":null,'
+        '{"kind":"answer","question":null,'
         '"markdown":"I found no policy evidence.","citations":[]}'
     )
     candidate = _retrieved_chunk("LEAVE-001#1", text="Annual leave is available.")
@@ -497,26 +577,25 @@ async def test_live_provider_accepts_model_generated_zero_evidence_response() ->
         citations=(),
     )
     call = client.calls[0]
+    assert call["method"] == "create_tool_or_reply"
     messages = cast(tuple[dict[str, str], ...], call["messages"])
     context = json.loads(messages[1]["content"])
     assert context["retrieval"]["allowed_citation_ids"] == ["LEAVE-001#1"]
 
 
 @pytest.mark.anyio
-async def test_live_provider_schema_excludes_actions_unavailable_after_search_limit() -> (
-    None
-):
-    """Structured generation must not offer search after its budget is spent."""
+async def test_live_provider_offers_no_tools_once_search_is_disabled() -> None:
+    """After the search budget is spent, the call carries no tools list at all."""
     client = _RecordingCompletionClient(
-        '{"kind":"answer","query":null,"top_k":null,"question":null,'
-        '"markdown":"No supporting evidence was found.","citations":[]}'
+        '{"kind":"clarify","question":"Which type of leave?",'
+        '"markdown":null,"citations":[]}'
     )
     provider = _live_provider(client)
 
-    await provider.generate_action(
+    action = await provider.generate_action(
         ModelRequest(
             system_prompt="Use evidence.",
-            user_message="I need help with sick leave",
+            user_message="I need help with leave",
             retrieval_attempted=True,
             action_feedback=(
                 "The previous search repeated a query. Answer or clarify instead."
@@ -527,11 +606,14 @@ async def test_live_provider_schema_excludes_actions_unavailable_after_search_li
         )
     )
 
-    schema = cast(dict[str, Any], client.calls[0]["response_schema"])
+    assert action == ClarifyAction(question="Which type of leave?")
+    call = client.calls[0]
+    assert call["method"] == "create"
+    assert "tools" not in call
+    schema = cast(dict[str, Any], call["response_schema"])
     definitions = cast(dict[str, Any], schema["$defs"])
-    action_kind = cast(dict[str, Any], definitions["AgentActionKind"])
-    assert action_kind["enum"] == ["clarify", "answer"]
-    messages = cast(tuple[dict[str, str], ...], client.calls[0]["messages"])
+    assert definitions["AgentActionKind"]["enum"] == ["clarify", "answer"]
+    messages = cast(tuple[dict[str, str], ...], call["messages"])
     context = json.loads(messages[1]["content"])
     assert context["action_feedback"] == (
         "The previous search repeated a query. Answer or clarify instead."
@@ -539,27 +621,85 @@ async def test_live_provider_schema_excludes_actions_unavailable_after_search_li
 
 
 @pytest.mark.anyio
-async def test_live_provider_rejects_action_outside_current_allowed_set() -> None:
+async def test_live_provider_rejects_a_reply_outside_the_offered_replies(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     """Local validation must hold if an upstream ignores the narrowed schema."""
     client = _RecordingCompletionClient(
-        '{"kind":"search","query":"policy","top_k":3,"question":null,'
-        '"markdown":null,"citations":[]}'
+        '{"kind":"clarify","question":"Which?","markdown":null,"citations":[]}'
     )
     provider = _live_provider(client)
 
-    with pytest.raises(InvalidGenerationActionError, match="unavailable"):
+    with (
+        caplog.at_level(logging.ERROR, logger="uvicorn.error"),
+        pytest.raises(InvalidGenerationActionError, match="unavailable") as raised,
+    ):
         await provider.generate_action(
             ModelRequest(
-                system_prompt="Answer or clarify.",
+                system_prompt="Search or answer.",
                 user_message="Question",
-                available_actions=(
-                    AgentActionKind.CLARIFY,
-                    AgentActionKind.ANSWER,
-                ),
-                model_call_number=3,
-                remaining_searches=0,
+                available_actions=(AgentActionKind.SEARCH, AgentActionKind.ANSWER),
+                model_call_number=1,
+                remaining_searches=1,
             )
         )
+
+    assert raised.value.code == "unavailable_action"
+    schema = cast(dict[str, Any], client.calls[0]["response_schema"])
+    definitions = cast(dict[str, Any], schema["$defs"])
+    assert definitions["AgentActionKind"]["enum"] == ["answer"]
+    assert "code=unavailable_action" in caplog.text
+
+
+@pytest.mark.anyio
+async def test_live_provider_rejects_a_tool_that_was_not_offered(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Only search_knowledge_base is offered, so any other tool name is repaired."""
+    client = _RecordingCompletionClient(
+        tool_call=_search_call('{"query":"leave"}', name="delete_documents")
+    )
+
+    with (
+        caplog.at_level(logging.ERROR, logger="uvicorn.error"),
+        pytest.raises(InvalidGenerationActionError, match="not offered") as raised,
+    ):
+        await _live_provider(client).generate_action(_request())
+
+    assert raised.value.code == "unavailable_action"
+    assert raised.value.completion == CompletionDiagnostics(finish_reason="tool_calls")
+    assert "code=unavailable_action" in caplog.text
+    assert "finish_reason=tool_calls" in caplog.text
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        "not-json",
+        '{"query":"","top_k":3}',
+        '{"query":"leave","top_k":0}',
+        '{"query":"leave","top_k":9}',
+        '{"query":"leave"}',
+        '{"query":"leave","top_k":3,"extra":1}',
+    ],
+    ids=["not-json", "blank-query", "top-k-zero", "top-k-nine", "no-top-k", "extra"],
+)
+async def test_live_provider_rejects_invalid_search_arguments(
+    arguments: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The app validates the tool's arguments, as it does for the coordinator."""
+    client = _RecordingCompletionClient(tool_call=_search_call(arguments))
+
+    with (
+        caplog.at_level(logging.ERROR, logger="uvicorn.error"),
+        pytest.raises(InvalidGenerationActionError, match="search tool arguments"),
+    ):
+        await _live_provider(client).generate_action(_request())
+
+    assert len(caplog.records) == 1
+    assert "code=invalid_schema" in caplog.text
+    assert arguments not in caplog.text
 
 
 @pytest.mark.anyio
@@ -567,12 +707,17 @@ async def test_live_provider_rejects_action_outside_current_allowed_set() -> Non
     "response",
     [
         "not-json",
-        '{"kind":"unknown","query":null,"question":null,"markdown":null,"citations":[]}',
-        '{"kind":"search","query":"","question":null,"markdown":null,"citations":[]}',
-        (
-            '{"kind":"search","query":"policy","question":"extra",'
-            '"markdown":null,"citations":[]}'
-        ),
+        '{"kind":"unknown","question":null,"markdown":null,"citations":[]}',
+        '{"kind":"search","question":null,"markdown":null,"citations":[]}',
+        '{"kind":"clarify","question":"Which?","markdown":"Hi","citations":[]}',
+        '{"kind":"answer","question":"Which?","markdown":"Hi","citations":[]}',
+    ],
+    ids=[
+        "not-json",
+        "unknown-kind",
+        "search-as-reply",
+        "clarify-with-markdown",
+        "answer-with-question",
     ],
 )
 async def test_live_provider_rejects_malformed_structured_output(
@@ -664,69 +809,64 @@ async def test_live_provider_logs_empty_completion_category(
     assert "code=empty_content" in caplog.text
 
 
-_AGENT_FULL: dict[str, object] = {
+_REPLY_FULL: dict[str, object] = {
     "kind": "answer",
-    "query": None,
-    "top_k": None,
     "question": None,
     "markdown": "Leave is 14 days.",
     "citations": ["chunk-1"],
 }
 
 
-def test_structured_agent_action_omitted_nullables_equal_explicit_nulls() -> None:
-    omitted = _StructuredAgentAction.model_validate(
+def test_structured_agent_reply_omitted_nullables_equal_explicit_nulls() -> None:
+    omitted = _StructuredAgentReply.model_validate(
         {"kind": "answer", "markdown": "Leave is 14 days.", "citations": ["chunk-1"]}
     )
 
-    assert omitted == _StructuredAgentAction.model_validate(_AGENT_FULL)
-    assert (omitted.query, omitted.top_k, omitted.question) == (None, None, None)
+    assert omitted == _StructuredAgentReply.model_validate(_REPLY_FULL)
+    assert omitted.question is None
 
 
-def test_structured_agent_action_accepts_omitted_nullables_for_search() -> None:
-    action = _StructuredAgentAction.model_validate(
-        {"kind": "search", "query": "leave policy", "top_k": 4, "citations": []}
+def test_structured_agent_reply_accepts_omitted_nullables_for_clarify() -> None:
+    reply = _StructuredAgentReply.model_validate(
+        {"kind": "clarify", "question": "Which leave?", "citations": []}
     )
 
-    assert action.to_domain_action() == SearchAction(query="leave policy", top_k=4)
+    assert reply.to_domain_action() == ClarifyAction(question="Which leave?")
 
 
 @pytest.mark.parametrize(
     "reply",
     [
-        {"kind": "search", "query": "leave", "markdown": "Hi", "citations": []},
-        {"kind": "clarify", "question": "Which?", "top_k": 3, "citations": []},
-        {"kind": "search", "query": "leave", "citations": []},
-        {**_AGENT_FULL, "unexpected": 1},
+        {"kind": "search", "citations": []},
+        {"kind": "clarify", "question": "Which?", "markdown": "Hi", "citations": []},
+        {"kind": "clarify", "question": "Which?", "citations": ["chunk-1"]},
+        {"kind": "answer", "question": "Which?", "markdown": "Hi", "citations": []},
+        {"kind": "answer", "citations": []},
+        {**_REPLY_FULL, "query": "leave"},
         {"kind": "answer", "markdown": "Hi"},
     ],
     ids=[
-        "search-with-markdown",
-        "clarify-with-top-k",
-        "search-without-top-k",
-        "extra-key",
+        "search-as-reply",
+        "clarify-with-markdown",
+        "clarify-with-citations",
+        "answer-with-question",
+        "answer-without-markdown",
+        "old-search-field",
         "omitted-list",
     ],
 )
-def test_structured_agent_action_still_rejects_invalid_replies(
+def test_structured_agent_reply_rejects_invalid_replies(
     reply: dict[str, object],
 ) -> None:
     with pytest.raises(ValidationError):
-        _StructuredAgentAction.model_validate(reply)
+        _StructuredAgentReply.model_validate(reply)
 
 
-def test_structured_agent_action_schema_required_list_is_unchanged() -> None:
-    schema = _StructuredAgentAction.model_json_schema()
+def test_structured_agent_reply_schema_has_no_search_fields() -> None:
+    schema = _StructuredAgentReply.model_json_schema()
     make_object_schemas_strict(schema)
 
-    assert schema["required"] == [
-        "kind",
-        "query",
-        "top_k",
-        "question",
-        "markdown",
-        "citations",
-    ]
+    assert schema["required"] == ["kind", "question", "markdown", "citations"]
     assert schema["additionalProperties"] is False
 
 
@@ -883,4 +1023,135 @@ async def test_create_with_tools_reports_empty_choices_as_a_provider_failure(
         await _create_with_tools(client)
 
     assert not isinstance(raised.value, InvalidGenerationActionError)
+    assert raised.value.code == "empty_choices"
+
+
+async def _create_tool_or_reply(client: OpenAICompatibleChatClient) -> object:
+    return await client.create_tool_or_reply(
+        model="platform-model",
+        messages=({"role": "user", "content": "Question"},),
+        tools=(search_tool(),),
+        response_schema={"type": "object"},
+        observation_name="model-action",
+        temperature=0.0,
+        max_tokens=100,
+    )
+
+
+def _reply_choice(content: str | None, *tool_calls: SimpleNamespace) -> SimpleNamespace:
+    return SimpleNamespace(
+        finish_reason="tool_calls" if tool_calls else "stop",
+        message=SimpleNamespace(content=content, tool_calls=list(tool_calls) or None),
+    )
+
+
+@pytest.mark.anyio
+async def test_create_tool_or_reply_sends_tools_and_reply_schema_together(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The model may choose, so tool_choice is auto, not required."""
+    client, arguments = _tool_client(
+        monkeypatch,
+        choices=[_reply_choice(None, _tool_call(SEARCH_TOOL_NAME, '{"query":"q"}'))],
+    )
+
+    completion = await _create_tool_or_reply(client)
+
+    assert completion == ToolCallCompletion(
+        name=SEARCH_TOOL_NAME,
+        arguments='{"query":"q"}',
+        diagnostics=CompletionDiagnostics(finish_reason="tool_calls"),
+    )
+    sent = arguments[0]
+    assert sent["tools"] == [search_tool()]
+    assert sent["tool_choice"] == "auto"
+    assert sent["parallel_tool_calls"] is False
+    assert sent["response_format"] == {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "agent_action",
+            "schema": {"type": "object"},
+            "strict": True,
+        },
+    }
+    assert sent["name"] == "model-action"
+    assert sent["metadata"] == {"operation": "tool_or_reply_selection"}
+
+
+@pytest.mark.anyio
+async def test_create_tool_or_reply_returns_the_reply_when_no_tool_is_called(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _arguments = _tool_client(
+        monkeypatch, choices=[_reply_choice('{"kind":"answer"}')]
+    )
+
+    completion = await _create_tool_or_reply(client)
+
+    assert completion == StructuredCompletion(
+        content='{"kind":"answer"}',
+        diagnostics=CompletionDiagnostics(finish_reason="stop"),
+    )
+
+
+@pytest.mark.anyio
+async def test_create_tool_or_reply_prefers_a_tool_call_over_stray_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Content next to a tool call can only be stray text, not a second action."""
+    client, _arguments = _tool_client(
+        monkeypatch,
+        choices=[_reply_choice("Let me search.", _tool_call(SEARCH_TOOL_NAME, "{}"))],
+    )
+
+    completion = await _create_tool_or_reply(client)
+
+    assert isinstance(completion, ToolCallCompletion)
+    assert completion.name == SEARCH_TOOL_NAME
+
+
+@pytest.mark.anyio
+async def test_create_tool_or_reply_treats_an_empty_response_as_empty_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With neither a tool call nor content, it fails as a plain create would."""
+    client, _arguments = _tool_client(monkeypatch, choices=[_reply_choice(None)])
+
+    with pytest.raises(GenerationProviderError) as raised:
+        await _create_tool_or_reply(client)
+
+    assert not isinstance(raised.value, InvalidGenerationActionError)
+    assert raised.value.code == "empty_content"
+
+
+@pytest.mark.anyio
+async def test_create_tool_or_reply_treats_two_tool_calls_as_repairable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _arguments = _tool_client(
+        monkeypatch,
+        choices=[
+            _reply_choice(
+                None,
+                _tool_call(SEARCH_TOOL_NAME, "{}"),
+                _tool_call(SEARCH_TOOL_NAME, "{}"),
+            )
+        ],
+    )
+
+    with pytest.raises(InvalidGenerationActionError) as raised:
+        await _create_tool_or_reply(client)
+
+    assert raised.value.code == "multiple_tool_calls"
+
+
+@pytest.mark.anyio
+async def test_create_tool_or_reply_reports_empty_choices_as_a_provider_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _arguments = _tool_client(monkeypatch, choices=[])
+
+    with pytest.raises(GenerationProviderError) as raised:
+        await _create_tool_or_reply(client)
+
     assert raised.value.code == "empty_choices"
