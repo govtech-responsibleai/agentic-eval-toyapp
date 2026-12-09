@@ -97,6 +97,22 @@ class _RecordingDelegate:
             name="answer", arguments="{}", diagnostics=CompletionDiagnostics()
         )
 
+    async def create_tool_or_reply(
+        self,
+        *,
+        model: str,
+        messages: tuple[dict[str, str], ...],
+        tools: tuple[dict[str, Any], ...],
+        response_schema: dict[str, Any],
+        observation_name: str,
+        temperature: float,
+        max_tokens: int,
+    ) -> str | StructuredCompletion | ToolCallCompletion:
+        del model, messages, tools, response_schema, observation_name
+        del temperature, max_tokens
+        await self._record_call()
+        return "ok"
+
     async def _record_call(self) -> None:
         self.events.append("delegate_entered")
         self.calls += 1
@@ -150,6 +166,20 @@ async def _tool_call(client: RateLimitedCompletionClient) -> ToolCallCompletion:
         messages=({"role": "user", "content": "hi"},),
         tools=(),
         observation_name="coordinator-action",
+        temperature=0.0,
+        max_tokens=8,
+    )
+
+
+async def _tool_or_reply_call(
+    client: RateLimitedCompletionClient,
+) -> str | StructuredCompletion | ToolCallCompletion:
+    return await client.create_tool_or_reply(
+        model="m",
+        messages=({"role": "user", "content": "hi"},),
+        tools=(),
+        response_schema={},
+        observation_name="model-action",
         temperature=0.0,
         max_tokens=8,
     )
@@ -224,6 +254,21 @@ async def test_tool_calls_share_the_pacing_of_structured_calls() -> None:
     await asyncio.wait_for(fake_time.advance_until(work), _TIMEOUT_SECONDS)
 
     assert delegate.start_times == pytest.approx([0.0, 0.5, 1.0, 1.5])
+
+
+@pytest.mark.anyio
+async def test_tool_or_reply_calls_share_the_pacing_of_other_calls() -> None:
+    """The RAG specialist's combined calls draw on the same rate budget."""
+    fake_time = _FakeTime()
+    delegate = _RecordingDelegate(fake_time)
+    client = _gate(delegate, fake_time, per_minute=120)  # one start per 0.5 s
+
+    work = asyncio.gather(
+        _tool_or_reply_call(client), _tool_call(client), _tool_or_reply_call(client)
+    )
+    await asyncio.wait_for(fake_time.advance_until(work), _TIMEOUT_SECONDS)
+
+    assert delegate.start_times == pytest.approx([0.0, 0.5, 1.0])
 
 
 @pytest.mark.anyio

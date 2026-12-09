@@ -58,7 +58,7 @@ class TurnTrace(Protocol):
         ...
 
     def record_clarification(self, question: str) -> None:
-        """Record a user-input request using METIS's recognised tool name."""
+        """Record that the turn ended with a clarifying question for the user."""
         ...
 
     def record_validation(
@@ -237,12 +237,13 @@ class LangfuseTurnTrace:
             )
 
     def record_clarification(self, question: str) -> None:
-        with self._client.start_as_current_observation(
-            name="request_user_input",
-            as_type="tool",
+        # Asking the user is a reply that ends the turn, not a tool call, so it
+        # is an event. A tool observation would make trace readers such as
+        # METIS list it as a tool the agent was offered.
+        self._client.create_event(
+            name="clarification_requested",
             input={"question": question},
-        ) as observation:
-            observation.update(output={"status": "requested"})
+        )
 
     def record_validation(
         self,

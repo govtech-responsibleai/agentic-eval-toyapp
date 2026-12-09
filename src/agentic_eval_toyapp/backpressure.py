@@ -12,9 +12,9 @@ from typing import Any
 import anyio
 
 from agentic_eval_toyapp.providers import (
+    ChatCompletionClient,
     StructuredCompletion,
     ToolCallCompletion,
-    ToolCallingCompletionClient,
 )
 
 RETRY_AFTER_SECONDS = 10
@@ -83,7 +83,7 @@ class RateLimitedCompletionClient:
 
     def __init__(
         self,
-        delegate: ToolCallingCompletionClient,
+        delegate: ChatCompletionClient,
         *,
         max_requests_per_minute: int,
         max_concurrent_calls: int,
@@ -142,6 +142,30 @@ class RateLimitedCompletionClient:
                 model=model,
                 messages=messages,
                 tools=tools,
+                observation_name=observation_name,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
+
+    async def create_tool_or_reply(
+        self,
+        *,
+        model: str,
+        messages: tuple[dict[str, str], ...],
+        tools: tuple[dict[str, Any], ...],
+        response_schema: dict[str, Any],
+        observation_name: str,
+        temperature: float,
+        max_tokens: int,
+    ) -> str | StructuredCompletion | ToolCallCompletion:
+        """Pace tool-or-reply requests on the same slots and clock as ``create``."""
+        async with self._semaphore:
+            await self._wait_for_start()
+            return await self._delegate.create_tool_or_reply(
+                model=model,
+                messages=messages,
+                tools=tools,
+                response_schema=response_schema,
                 observation_name=observation_name,
                 temperature=temperature,
                 max_tokens=max_tokens,

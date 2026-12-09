@@ -81,7 +81,7 @@ from agentic_eval_toyapp.providers import (
     GenerationProvider,
     OpenAIChatGenerationProvider,
     OpenAICompatibleChatClient,
-    StructuredCompletionClient,
+    ToolOrReplyCompletionClient,
 )
 from agentic_eval_toyapp.redis_memory import (
     RedisMemoryGuard,
@@ -251,7 +251,7 @@ def _build_generation_provider(
     settings: AppSettings,
     *,
     instrument_with_langfuse: bool | None = None,
-    completion_client: StructuredCompletionClient | None = None,
+    completion_client: ToolOrReplyCompletionClient | None = None,
 ) -> GenerationProvider:
     """Construct the explicitly selected process-level generation provider."""
     if settings.generation_provider is GenerationProviderKind.DETERMINISTIC:
@@ -318,7 +318,7 @@ def _build_rag_agent(
     retrieval_limiter: CapacityLimiter,
     *,
     trace_export_enabled: bool | None = None,
-    completion_client: StructuredCompletionClient | None = None,
+    completion_client: ToolOrReplyCompletionClient | None = None,
 ) -> RagAgent:
     """Construct the configured RAG provider, retriever, and tracing boundary."""
     export_traces = (

@@ -1015,6 +1015,7 @@ flowchart TD
     Rag --> RagSelect[select-action: SPAN per call]
     RagSelect --> RagModel[model-action: GENERATION]
     Rag --> Search[search_knowledge_base: TOOL if called]
+    Rag --> Clarify[clarification_requested: EVENT if asked]
     Rag --> Validate[validate_answer: EVALUATOR]
     Root -->|Report route| Analysis[delegate-analysis: AGENT]
     Analysis --> InspectReport[inspect-content: SPAN]
@@ -1044,8 +1045,10 @@ Coordinator observation contents are:
 | `select-route` / `select-action` / `select-analysis` | Offered actions or call context counts; no message text | Accepted action, or a safe failure category with level `ERROR` |
 | `coordinator-action` | Recorded by the drop-in as `{"messages": [...], "tools": [...]}`, with the system prompt first and only the tools offered on that turn | The assistant message with `tool_calls`, model name and provider-reported usage |
 | `delegate-rag` / `delegate-analysis` | Focused task; analysis also includes selected attachment metadata | Specialist result, status, and relevant counts |
-| `model-action` / `analyse-report` | Recorded by the drop-in as the list of messages sent, with the system prompt first | The model's structured reply, model name and provider-reported usage |
+| `model-action` | Recorded by the drop-in as `{"messages": [...], "tools": [...]}` on calls where search is available, and as the list of messages sent once search is used up. The system prompt comes first, and `tools` holds only `search_knowledge_base` | The assistant message with `tool_calls` when the model searched, or its structured `answer` or `clarify` reply, with model name and provider-reported usage |
+| `analyse-report` | Recorded by the drop-in as the list of messages sent, with the system prompt first | The model's structured reply, model name and provider-reported usage |
 | `search_knowledge_base` | Query and `top_k` | Retrieved policy chunks and scores, or safe retrieval error |
+| `clarification_requested` | The clarifying question. It is an event, not a tool, because asking the user ends the turn | None |
 | `validate_answer` / `validate-report-references` | Declared citations or reference count | Deterministic consistency findings |
 | `return-response` | Specialist status | Unchanged public specialist response |
 

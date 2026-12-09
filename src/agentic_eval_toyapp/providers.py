@@ -9,13 +9,15 @@ from time import perf_counter
 from typing import Any, Protocol, cast, runtime_checkable
 
 from openai import AsyncOpenAI, DefaultAsyncHttpxClient
-from pydantic import ConfigDict, ValidationError, model_validator
+from pydantic import ConfigDict, Field, ValidationError, model_validator
 
 from agentic_eval_toyapp.diagnostics import CompletionDiagnostics, log_provider_failure
 from agentic_eval_toyapp.models import (
+    SEARCH_TOOL_NAME,
     AgentAction,
     AgentActionKind,
     AnswerAction,
+    ApiModel,
     ClarifyAction,
     ModelRequest,
     NonEmptyString,
@@ -132,6 +134,77 @@ class ToolCallingCompletionClient(StructuredCompletionClient, Protocol):
         ...
 
 
+class ToolOrReplyCompletionClient(StructuredCompletionClient, Protocol):
+    """Transport that lets the model either call a tool or give a structured reply."""
+
+    async def create_tool_or_reply(
+        self,
+        *,
+        model: str,
+        messages: tuple[dict[str, str], ...],
+        tools: tuple[dict[str, Any], ...],
+        response_schema: dict[str, Any],
+        observation_name: str,
+        temperature: float,
+        max_tokens: int,
+    ) -> str | StructuredCompletion | ToolCallCompletion:
+        """Return the single tool call the model made, or else its structured reply."""
+        ...
+
+
+class ChatCompletionClient(
+    ToolCallingCompletionClient, ToolOrReplyCompletionClient, Protocol
+):
+    """Transport offering every call shape the coordinator and specialists use."""
+
+
+def _structured_content(response: Any, diagnostics: CompletionDiagnostics) -> str:
+    """Return the first choice's non-blank content, or raise a provider failure."""
+    content = response.choices[0].message.content
+    if not isinstance(content, str) or not content.strip():
+        raise GenerationProviderError(
+            "live model returned no structured content",
+            code="empty_content",
+            completion=diagnostics,
+        )
+    return content
+
+
+def _single_tool_call(
+    tool_calls: Any, diagnostics: CompletionDiagnostics
+) -> ToolCallCompletion:
+    """Return the one well-formed tool call, or raise a repairable error."""
+    # A missing or extra tool call is a recoverable model mistake, so it
+    # raises the repairable error rather than a provider failure.
+    if len(tool_calls) != 1:
+        raise InvalidGenerationActionError(
+            "live model did not return exactly one tool call",
+            code="missing_tool_call" if not tool_calls else "multiple_tool_calls",
+            completion=diagnostics,
+        )
+    function: Any = getattr(tool_calls[0], "function", None)
+    name: object = getattr(function, "name", None)
+    arguments: object = getattr(function, "arguments", None)
+    if not isinstance(name, str) or not isinstance(arguments, str):
+        raise InvalidGenerationActionError(
+            "live model returned a malformed tool call",
+            code="invalid_tool_call",
+            completion=diagnostics,
+        )
+    return ToolCallCompletion(name=name, arguments=arguments, diagnostics=diagnostics)
+
+
+def _response_format(response_schema: dict[str, Any]) -> dict[str, object]:
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "agent_action",
+            "schema": response_schema,
+            "strict": True,
+        },
+    }
+
+
 class OpenAICompatibleChatClient:
     """Small asynchronous client for an OpenAI-wire-compatible endpoint."""
 
@@ -193,14 +266,7 @@ class OpenAICompatibleChatClient:
         response: Any = await self._client.chat.completions.create(
             model=model,
             messages=list(messages),
-            response_format={
-                "type": "json_schema",
-                "json_schema": {
-                    "name": "agent_action",
-                    "schema": response_schema,
-                    "strict": True,
-                },
-            },
+            response_format=_response_format(response_schema),
             temperature=temperature,
             max_tokens=max_tokens,
             **self._tracing_arguments(
@@ -214,13 +280,7 @@ class OpenAICompatibleChatClient:
                 code="empty_choices",
                 completion=diagnostics,
             )
-        content = response.choices[0].message.content
-        if not isinstance(content, str) or not content.strip():
-            raise GenerationProviderError(
-                "live model returned no structured content",
-                code="empty_content",
-                completion=diagnostics,
-            )
+        content = _structured_content(response, diagnostics)
         return StructuredCompletion(content=content, diagnostics=diagnostics)
 
     async def create_with_tools(
@@ -252,73 +312,80 @@ class OpenAICompatibleChatClient:
                 completion=diagnostics,
             )
         tool_calls: Any = response.choices[0].message.tool_calls or ()
-        # A missing or extra tool call is a recoverable model mistake, so it
-        # raises the repairable error rather than a provider failure.
-        if len(tool_calls) != 1:
-            raise InvalidGenerationActionError(
-                "live model did not return exactly one tool call",
-                code="missing_tool_call" if not tool_calls else "multiple_tool_calls",
-                completion=diagnostics,
-            )
-        function: Any = getattr(tool_calls[0], "function", None)
-        name: object = getattr(function, "name", None)
-        arguments: object = getattr(function, "arguments", None)
-        if not isinstance(name, str) or not isinstance(arguments, str):
-            raise InvalidGenerationActionError(
-                "live model returned a malformed tool call",
-                code="invalid_tool_call",
-                completion=diagnostics,
-            )
-        return ToolCallCompletion(
-            name=name, arguments=arguments, diagnostics=diagnostics
+        return _single_tool_call(tool_calls, diagnostics)
+
+    async def create_tool_or_reply(
+        self,
+        *,
+        model: str,
+        messages: tuple[dict[str, str], ...],
+        tools: tuple[dict[str, Any], ...],
+        response_schema: dict[str, Any],
+        observation_name: str,
+        temperature: float,
+        max_tokens: int,
+    ) -> StructuredCompletion | ToolCallCompletion:
+        """Offer tools and a reply schema together, and return what the model chose."""
+        response: Any = await self._client.chat.completions.create(
+            model=model,
+            messages=list(messages),
+            tools=list(tools),
+            tool_choice="auto",
+            parallel_tool_calls=False,
+            response_format=_response_format(response_schema),
+            temperature=temperature,
+            max_tokens=max_tokens,
+            **self._tracing_arguments(
+                observation_name, operation="tool_or_reply_selection"
+            ),
         )
+        diagnostics = CompletionDiagnostics.from_response(response)
+        if not response.choices:
+            raise GenerationProviderError(
+                "live model returned no choices",
+                code="empty_choices",
+                completion=diagnostics,
+            )
+        # A tool call wins over any content sent alongside it, because content
+        # next to a tool call can only be stray text, not a second action.
+        tool_calls: Any = response.choices[0].message.tool_calls or ()
+        if tool_calls:
+            return _single_tool_call(tool_calls, diagnostics)
+        content = _structured_content(response, diagnostics)
+        return StructuredCompletion(content=content, diagnostics=diagnostics)
 
 
-class _StructuredAgentAction(NullableOmittedAsNone):
-    """Gateway-friendly flat representation of one domain agent action."""
+class _StructuredAgentReply(NullableOmittedAsNone):
+    """Gateway-friendly flat representation of an answer or a clarifying question.
+
+    Search is not part of this schema, because the model searches by calling the
+    ``search_knowledge_base`` tool. Only a reply that ends the turn arrives as
+    structured content.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     kind: AgentActionKind
-    query: NonEmptyString | None
-    top_k: int | None = None
     question: NonEmptyString | None
     markdown: NonEmptyString | None
     citations: tuple[NonEmptyString, ...]
 
     @model_validator(mode="after")
-    def validate_action_fields(self) -> "_StructuredAgentAction":
-        """Require exactly the fields that belong to the selected action."""
+    def validate_reply_fields(self) -> "_StructuredAgentReply":
+        """Require exactly the fields that belong to the selected reply."""
         if self.kind is AgentActionKind.SEARCH:
-            if (
-                self.query is None
-                or self.top_k is None
-                or any(value is not None for value in (self.question, self.markdown))
-            ):
-                raise ValueError("search requires only query and top_k")
-            if not 1 <= self.top_k <= 8:
-                raise ValueError("search top_k must be between 1 and 8")
-            if self.citations:
-                raise ValueError("search cannot declare citations")
-        elif self.kind is AgentActionKind.CLARIFY:
-            if self.question is None or any(
-                value is not None for value in (self.query, self.top_k, self.markdown)
-            ):
+            raise ValueError("search is a tool call, not a structured reply")
+        if self.kind is AgentActionKind.CLARIFY:
+            if self.question is None or self.markdown is not None:
                 raise ValueError("clarify requires only question")
             if self.citations:
                 raise ValueError("clarify cannot declare citations")
-        elif self.markdown is None or any(
-            value is not None for value in (self.query, self.top_k, self.question)
-        ):
+        elif self.markdown is None or self.question is not None:
             raise ValueError("answer requires only markdown and citations")
         return self
 
-    def to_domain_action(self) -> AgentAction:
+    def to_domain_action(self) -> ClarifyAction | AnswerAction:
         """Convert the transport schema into the existing domain union."""
-        if self.kind is AgentActionKind.SEARCH:
-            if self.query is None or self.top_k is None:  # Defensive.
-                raise AssertionError("validated search parameters are unavailable")
-            return SearchAction(query=self.query, top_k=self.top_k)
         if self.kind is AgentActionKind.CLARIFY:
             if self.question is None:  # Defensive; validated above.
                 raise AssertionError("validated clarification is unavailable")
@@ -326,6 +393,15 @@ class _StructuredAgentAction(NullableOmittedAsNone):
         if self.markdown is None:  # Defensive; validated above.
             raise AssertionError("validated answer Markdown is unavailable")
         return AnswerAction(markdown=self.markdown, citations=self.citations)
+
+
+class _SearchToolArguments(ApiModel):
+    """Search the policy knowledge base with one focused query."""
+
+    query: NonEmptyString = Field(description="One focused search query.")
+    top_k: int = Field(
+        ge=1, le=8, description="How many chunks to return, from 1 to 8."
+    )
 
 
 def make_object_schemas_strict(node: object) -> None:
@@ -344,8 +420,27 @@ def make_object_schemas_strict(node: object) -> None:
             make_object_schemas_strict(value)
 
 
-def _agent_action_schema() -> dict[str, Any]:
-    schema = _StructuredAgentAction.model_json_schema()
+def search_tool() -> dict[str, Any]:
+    """Build the strict function tool that offers knowledge-base search."""
+    parameters = _SearchToolArguments.model_json_schema()
+    description = str(parameters.pop("description", "")).strip()
+    parameters.pop("title", None)
+    for field_schema in cast(dict[str, Any], parameters["properties"]).values():
+        cast(dict[str, Any], field_schema).pop("title", None)
+    make_object_schemas_strict(parameters)
+    return {
+        "type": "function",
+        "function": {
+            "name": SEARCH_TOOL_NAME,
+            "description": description,
+            "parameters": parameters,
+            "strict": True,
+        },
+    }
+
+
+def _agent_reply_schema() -> dict[str, Any]:
+    schema = _StructuredAgentReply.model_json_schema()
     make_object_schemas_strict(schema)
     return schema
 
@@ -364,7 +459,7 @@ class OpenAIChatGenerationProvider:
         max_tokens: int,
         timeout_seconds: float,
         instrument_with_langfuse: bool = False,
-        client: StructuredCompletionClient | None = None,
+        client: ToolOrReplyCompletionClient | None = None,
     ) -> None:
         if not api_key.strip() or not base_url.strip():
             raise ValueError("api_key and base_url must not be blank")
@@ -380,13 +475,16 @@ class OpenAIChatGenerationProvider:
         self._revision = revision.strip()
         self._temperature = temperature
         self._max_tokens = max_tokens
-        self._client = client or OpenAICompatibleChatClient(
-            api_key=api_key.strip(),
-            base_url=base_url.strip(),
-            timeout_seconds=timeout_seconds,
-            instrument_with_langfuse=instrument_with_langfuse,
+        self._client: ToolOrReplyCompletionClient = (
+            client
+            or OpenAICompatibleChatClient(
+                api_key=api_key.strip(),
+                base_url=base_url.strip(),
+                timeout_seconds=timeout_seconds,
+                instrument_with_langfuse=instrument_with_langfuse,
+            )
         )
-        self._response_schema = _agent_action_schema()
+        self._reply_schema = _agent_reply_schema()
 
     @property
     def model_id(self) -> str:
@@ -397,14 +495,20 @@ class OpenAIChatGenerationProvider:
         return self._revision
 
     async def generate_action(self, request: ModelRequest) -> AgentAction:
-        """Ask the model for one action and validate the structured response."""
-        response_schema = deepcopy(self._response_schema)
-        definitions = cast(dict[str, Any], response_schema["$defs"])
-        action_kind = cast(dict[str, Any], definitions["AgentActionKind"])
-        action_kind["enum"] = [action.value for action in request.available_actions]
+        """Ask the model for one action and validate what it chose.
+
+        Search is offered as a tool, and only on calls where it is available, so
+        the recorded generation shows exactly the options the model had. Answers
+        and clarifying questions end the turn, so they are structured replies.
+        """
+        search_offered = AgentActionKind.SEARCH in request.available_actions
+        reply_kinds = tuple(
+            action
+            for action in request.available_actions
+            if action is not AgentActionKind.SEARCH
+        )
         context = {
             "task": "Choose exactly one next action for the current agent turn.",
-            "available_actions": [action.value for action in request.available_actions],
             "action_feedback": request.action_feedback,
             "user_message": request.user_message,
             "conversation_history": [
@@ -433,15 +537,9 @@ class OpenAIChatGenerationProvider:
         )
         started_at = perf_counter()
         try:
-            completion = await self._client.create(
-                model=self._model_id,
-                messages=messages,
-                response_schema=response_schema,
-                observation_name="model-action",
-                temperature=self._temperature,
-                max_tokens=self._max_tokens,
+            completion = await self._complete(
+                messages, search_offered=search_offered, reply_kinds=reply_kinds
             )
-            content, diagnostics = unpack_completion(completion)
         except GenerationProviderError as error:
             log_provider_failure(
                 agent="rag",
@@ -451,6 +549,7 @@ class OpenAIChatGenerationProvider:
                 started_at=started_at,
                 error=error,
                 code=error.code,
+                completion=error.completion,
             )
             raise
         except Exception as error:
@@ -463,38 +562,123 @@ class OpenAIChatGenerationProvider:
                 error=error,
             )
             raise GenerationProviderError("live model request failed") from error
+        if isinstance(completion, ToolCallCompletion):
+            return self._search_action(
+                completion,
+                search_offered=search_offered,
+                request=request,
+                started_at=started_at,
+            )
+        content, diagnostics = unpack_completion(completion)
         try:
-            structured_action = _StructuredAgentAction.model_validate_json(content)
+            reply = _StructuredAgentReply.model_validate_json(content)
         except ValidationError as error:
-            log_provider_failure(
-                agent="rag",
-                model=self._model_id,
-                attempt=request.model_call_number,
-                max_tokens=self._max_tokens,
-                started_at=started_at,
-                error=error,
+            raise self._invalid_action(
+                "live model returned an invalid structured action",
                 code="invalid_schema",
-                completion=diagnostics,
-            )
-            raise InvalidGenerationActionError(
-                "live model returned an invalid structured action"
-            ) from error
-        if structured_action.kind not in request.available_actions:
-            error = InvalidGenerationActionError(
-                "live model returned an unavailable structured action"
-            )
-            log_provider_failure(
-                agent="rag",
-                model=self._model_id,
-                attempt=request.model_call_number,
-                max_tokens=self._max_tokens,
+                request=request,
                 started_at=started_at,
-                error=error,
+                completion=diagnostics,
+                cause=error,
+            ) from error
+        if reply.kind not in reply_kinds:
+            raise self._invalid_action(
+                "live model returned an unavailable structured action",
                 code="unavailable_action",
+                request=request,
+                started_at=started_at,
                 completion=diagnostics,
             )
-            raise error
-        return structured_action.to_domain_action()
+        return reply.to_domain_action()
+
+    async def _complete(
+        self,
+        messages: tuple[dict[str, str], ...],
+        *,
+        search_offered: bool,
+        reply_kinds: tuple[AgentActionKind, ...],
+    ) -> str | StructuredCompletion | ToolCallCompletion:
+        """Send the call shape that matches the actions offered on this call.
+
+        ``ModelRequest`` guarantees at least one reply kind, so the model can
+        always end the turn.
+        """
+        response_schema = deepcopy(self._reply_schema)
+        definitions = cast(dict[str, Any], response_schema["$defs"])
+        action_kind = cast(dict[str, Any], definitions["AgentActionKind"])
+        action_kind["enum"] = [action.value for action in reply_kinds]
+        if not search_offered:
+            return await self._client.create(
+                model=self._model_id,
+                messages=messages,
+                response_schema=response_schema,
+                observation_name="model-action",
+                temperature=self._temperature,
+                max_tokens=self._max_tokens,
+            )
+        return await self._client.create_tool_or_reply(
+            model=self._model_id,
+            messages=messages,
+            tools=(search_tool(),),
+            response_schema=response_schema,
+            observation_name="model-action",
+            temperature=self._temperature,
+            max_tokens=self._max_tokens,
+        )
+
+    def _search_action(
+        self,
+        completion: ToolCallCompletion,
+        *,
+        search_offered: bool,
+        request: ModelRequest,
+        started_at: float,
+    ) -> SearchAction:
+        """Validate the search tool call in the app, as the coordinator does."""
+        if not search_offered or completion.name != SEARCH_TOOL_NAME:
+            raise self._invalid_action(
+                "live model called a tool that was not offered",
+                code="unavailable_action",
+                request=request,
+                started_at=started_at,
+                completion=completion.diagnostics,
+            )
+        try:
+            arguments = _SearchToolArguments.model_validate_json(completion.arguments)
+        except ValidationError as error:
+            raise self._invalid_action(
+                "live model returned invalid search tool arguments",
+                code="invalid_schema",
+                request=request,
+                started_at=started_at,
+                completion=completion.diagnostics,
+                cause=error,
+            ) from error
+        return SearchAction(query=arguments.query, top_k=arguments.top_k)
+
+    def _invalid_action(
+        self,
+        message: str,
+        *,
+        code: str,
+        request: ModelRequest,
+        started_at: float,
+        completion: CompletionDiagnostics | None,
+        cause: Exception | None = None,
+    ) -> InvalidGenerationActionError:
+        """Log a repairable model mistake and return the error to raise."""
+        error = InvalidGenerationActionError(message, code=code)
+        log_provider_failure(
+            agent="rag",
+            model=self._model_id,
+            attempt=request.model_call_number,
+            max_tokens=self._max_tokens,
+            started_at=started_at,
+            error=cause or error,
+            code=code,
+            completion=completion,
+        )
+        return error
 
 
 class ScriptedGenerationProvider:

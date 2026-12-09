@@ -226,6 +226,11 @@ def test_model_request_rejects_evidence_without_retrieval_attempt() -> None:
             0,
             "search cannot be available",
         ),
+        (
+            (AgentActionKind.SEARCH,),
+            1,
+            "an answer or clarify action must be available",
+        ),
     ],
 )
 def test_model_request_rejects_inconsistent_available_actions(
