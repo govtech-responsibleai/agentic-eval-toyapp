@@ -525,12 +525,12 @@ def test_coordinator_turn_is_one_retrievable_root_with_nested_rag(
                         {
                             ("agent-turn", "AGENT"): 1,
                             ("inspect-input", "SPAN"): 1,
-                            ("coordinator-action", "GENERATION"): 1,
+                            ("select-route", "SPAN"): 1,
                         }
                     ),
                     parents={
                         "inspect-input": "agent-turn",
-                        "coordinator-action": "agent-turn",
+                        "select-route": "agent-turn",
                     },
                 ),
                 _ExpectedTurn(
@@ -540,9 +540,9 @@ def test_coordinator_turn_is_one_retrievable_root_with_nested_rag(
                         {
                             ("agent-turn", "AGENT"): 1,
                             ("inspect-input", "SPAN"): 1,
-                            ("coordinator-action", "GENERATION"): 1,
+                            ("select-route", "SPAN"): 1,
                             ("delegate-rag", "AGENT"): 1,
-                            ("model-action", "GENERATION"): 2,
+                            ("select-action", "SPAN"): 2,
                             ("search_knowledge_base", "TOOL"): 1,
                             ("validate_answer", "EVALUATOR"): 1,
                             ("return-response", "SPAN"): 1,
@@ -550,9 +550,9 @@ def test_coordinator_turn_is_one_retrievable_root_with_nested_rag(
                     ),
                     parents={
                         "inspect-input": "agent-turn",
-                        "coordinator-action": "agent-turn",
+                        "select-route": "agent-turn",
                         "delegate-rag": "agent-turn",
-                        "model-action": "delegate-rag",
+                        "select-action": "delegate-rag",
                         "search_knowledge_base": "delegate-rag",
                         "validate_answer": "delegate-rag",
                         "return-response": "agent-turn",
