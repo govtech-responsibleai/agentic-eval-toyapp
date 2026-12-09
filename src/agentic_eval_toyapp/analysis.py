@@ -22,14 +22,14 @@ from agentic_eval_toyapp.models import (
     AgentTurnResult,
     AgentTurnStatus,
     AnswerAction,
+    AttachmentReference,
     ClarifyAction,
     ExecutionAction,
     ExecutionAgent,
     ExecutionStatus,
     ExecutionStep,
-    PageReportLocator,
-    ReportReference,
-    SectionReportLocator,
+    PageLocator,
+    SectionLocator,
     TerminationReason,
     ValidationFinding,
     ValidationFindingCode,
@@ -104,13 +104,13 @@ class _FlatReportReference(NullableOmittedAsNone):
             raise ValueError("report excerpt must be non-empty and bounded")
         return self
 
-    def to_domain_reference(self) -> ReportReference:
+    def to_domain_reference(self) -> AttachmentReference:
         locator = (
-            PageReportLocator(page_number=cast(int, self.page_number))
+            PageLocator(page_number=cast(int, self.page_number))
             if self.locator_kind == "page"
-            else SectionReportLocator(section=cast(str, self.section))
+            else SectionLocator(section=cast(str, self.section))
         )
-        return ReportReference(
+        return AttachmentReference(
             file_id=self.file_id,
             locator=locator,
             excerpt=self.excerpt,
@@ -270,14 +270,14 @@ class DeterministicAnalysisGenerationProvider:
 
     async def generate_action(self, request: AnalysisModelRequest) -> AnalysisAction:
         statements: list[str] = []
-        references: list[ReportReference] = []
+        references: list[AttachmentReference] = []
         for block in request.blocks:
             excerpt = block.text.strip()[:180].strip()
             if not excerpt:
                 continue
             statements.append(f"- {excerpt}")
             references.append(
-                ReportReference(
+                AttachmentReference(
                     file_id=block.file_id,
                     locator=block.locator,
                     excerpt=excerpt,
@@ -416,7 +416,7 @@ class ReportAnalysisAgent:
             status=AgentTurnStatus.ANSWERED,
             message=final.markdown,
             model_actions=(AnswerAction(markdown=final.markdown, citations=()),),
-            report_references=final.references,
+            attachment_references=final.references,
             validation_findings=findings,
             execution_steps=tuple(steps),
             termination_reason=TerminationReason.ANSWERED,
@@ -429,7 +429,7 @@ class ReportAnalysisAgent:
         action: AnalysisAnswerAction,
         blocks: Sequence[SourceBlock],
     ) -> tuple[AnalysisAnswerAction, tuple[ValidationFinding, ...]]:
-        valid: list[ReportReference] = []
+        valid: list[AttachmentReference] = []
         findings: list[ValidationFinding] = []
         for reference in action.references:
             matching = tuple(

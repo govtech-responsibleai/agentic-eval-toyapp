@@ -13,10 +13,10 @@ from typing import cast
 from uuid import UUID
 
 from agentic_eval_toyapp.models import (
+    AttachmentMediaType,
+    AttachmentUploadResponse,
     ConversationMessage,
     ConversationRole,
-    ReportMediaType,
-    ReportUploadResponse,
 )
 from agentic_eval_toyapp.reports import (
     ExtractedPage,
@@ -330,7 +330,7 @@ def _validate_and_build_report(
     if not isinstance(raw_media, str):
         raise DemoLoadError(f"file {index}: media_type must be a string")
     try:
-        media_type = ReportMediaType(raw_media)
+        media_type = AttachmentMediaType(raw_media)
     except ValueError as error:
         raise DemoLoadError(
             f"file {index}: unsupported media_type {raw_media!r}: {error}"
@@ -400,7 +400,7 @@ def _validate_and_build_report(
             f"(declared {raw_sha256}, actual {actual_hash})"
         )
 
-    metadata = ReportUploadResponse(
+    metadata = AttachmentUploadResponse(
         file_id=file_id,
         filename=filename,
         media_type=media_type,

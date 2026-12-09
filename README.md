@@ -75,7 +75,7 @@ flowchart TD
 
     subgraph analysis ["Report analysis"]
         read["One model call over the<br/>full extracted report<br/>txt, md, text-layer PDF"]
-        read --> anaout["Answer + report_references<br/>file ID, page or section, excerpt"]
+        read --> anaout["Answer + attachment_references<br/>file ID, page or section, excerpt"]
         read --> anaask["Or asks one clarifying question"]
     end
 

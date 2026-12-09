@@ -86,11 +86,11 @@ display only: any folder path is removed, and the remaining name must be 1 to
 
 | Setting | Default | Allowed range | Response when exceeded |
 |---|---|---|---|
-| `TOYAPP_UPLOAD_MAX_BYTES` | `5242880` (5 MiB) | 1 to 52428800 (50 MiB) | `413 report_too_large` |
-| `TOYAPP_UPLOAD_MAX_PDF_PAGES` | `50` | 1 to 1000 | `413 report_too_large` |
-| `TOYAPP_UPLOAD_MAX_EXTRACTED_CHARACTERS` | `100000` | 1 to 1000000 | `413 report_too_large` |
-| `TOYAPP_UPLOAD_MAX_REPORTS_PER_SESSION` | `10` | 1 to 100 | `409 report_capacity_reached` |
-| `TOYAPP_UPLOAD_MAX_FILES_PER_MESSAGE` | `1` | 1 to 10 | `422 too_many_report_files` |
+| `TOYAPP_UPLOAD_MAX_BYTES` | `5242880` (5 MiB) | 1 to 52428800 (50 MiB) | `413 attachment_too_large` |
+| `TOYAPP_UPLOAD_MAX_PDF_PAGES` | `50` | 1 to 1000 | `413 attachment_too_large` |
+| `TOYAPP_UPLOAD_MAX_EXTRACTED_CHARACTERS` | `100000` | 1 to 1000000 | `413 attachment_too_large` |
+| `TOYAPP_UPLOAD_MAX_REPORTS_PER_SESSION` | `10` | 1 to 100 | `409 attachment_capacity_reached` |
+| `TOYAPP_UPLOAD_MAX_FILES_PER_MESSAGE` | `1` | 1 to 10 | `422 too_many_attachments` |
 
 Deleting a report frees its place in the per-session count. Demo sessions are
 read-only and refuse uploads with `409 session_read_only`. See
@@ -243,7 +243,7 @@ interacts with it differently:
 - `allkeys-*`: Redis may remove any key under memory pressure, including part
   of a session. The app treats a missing session key as a removed session
   (`404 session_not_found`, and the session's leftover report keys are
-  deleted) and a missing report as a deleted report (`404 report_not_found`
+  deleted) and a missing report as a deleted report (`404 attachment_not_found`
   when attached, and dropped from listings and exports). No request returns
   `500` for a missing key.
 

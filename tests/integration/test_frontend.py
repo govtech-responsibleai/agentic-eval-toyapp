@@ -260,7 +260,7 @@ def test_javascript_uses_the_versioned_api_and_safe_dom_rendering() -> None:
         not in response.text
     )
     assert "result.execution_steps || []" in response.text
-    assert "result.report_references || []" in response.text
+    assert "result.attachment_references || []" in response.text
     assert "window.markdownit({ html: false" in response.text
     assert "window.DOMPurify.sanitize" in response.text
     assert "RETURN_DOM_FRAGMENT: true" in response.text
@@ -310,7 +310,7 @@ def test_javascript_recovers_from_a_removed_session_in_every_flow() -> None:
 def test_javascript_explains_an_attachment_that_is_no_longer_available() -> None:
     script = _build_client().get("/static/app.js").text
 
-    assert 'error.code === "report_not_found"' in script
+    assert 'error.code === "attachment_not_found"' in script
     assert "is no longer available and was removed from this session" in script
 
 

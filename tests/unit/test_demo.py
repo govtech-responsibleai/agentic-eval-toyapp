@@ -17,9 +17,9 @@ from agentic_eval_toyapp.demo import (
     seed_demo,
 )
 from agentic_eval_toyapp.models import (
+    AttachmentMediaType,
+    AttachmentUploadResponse,
     ConversationRole,
-    ReportMediaType,
-    ReportUploadResponse,
 )
 from agentic_eval_toyapp.reports import InMemoryReportStore, StoredReport
 from agentic_eval_toyapp.session_export import FORMAT_VERSION
@@ -332,7 +332,7 @@ def test_bundled_report_demo_carries_its_uploaded_report() -> None:
     assert [report.metadata.filename for report in demo.reports] == [
         "northstar-q2-service-review.md"
     ]
-    assert demo.reports[0].metadata.media_type is ReportMediaType.MARKDOWN
+    assert demo.reports[0].metadata.media_type is AttachmentMediaType.MARKDOWN
 
 
 def test_bundled_demos_carry_their_langfuse_project_url() -> None:
@@ -474,10 +474,10 @@ async def test_seed_demo_file_id_collision(tmp_path: Path) -> None:
     # Pre-populate a report with the same file_id under a different session
     other_session = await session_store.create()
     existing_report = StoredReport(
-        metadata=ReportUploadResponse(
+        metadata=AttachmentUploadResponse(
             file_id=UUID(fid),
             filename="existing.txt",
-            media_type=ReportMediaType.TEXT,
+            media_type=AttachmentMediaType.TEXT,
             byte_size=9,
             extracted_text_length=9,
             sha256=hashlib.sha256(b"Content A").hexdigest(),

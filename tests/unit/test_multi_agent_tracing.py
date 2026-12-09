@@ -29,9 +29,9 @@ from agentic_eval_toyapp.coordinator import (
 from agentic_eval_toyapp.models import (
     AgentTurnStatus,
     AnswerAction,
+    AttachmentMediaType,
+    AttachmentUploadResponse,
     DocumentMetadata,
-    ReportMediaType,
-    ReportUploadResponse,
     RetrievedChunk,
     SearchAction,
 )
@@ -133,10 +133,10 @@ class _Retriever:
 def _report() -> StoredReport:
     text = "# Findings\nRevenue increased by 12%."
     return StoredReport(
-        metadata=ReportUploadResponse(
+        metadata=AttachmentUploadResponse(
             file_id=uuid4(),
             filename="findings.md",
-            media_type=ReportMediaType.MARKDOWN,
+            media_type=AttachmentMediaType.MARKDOWN,
             byte_size=len(text.encode()),
             extracted_text_length=len(text),
             sha256="0" * 64,

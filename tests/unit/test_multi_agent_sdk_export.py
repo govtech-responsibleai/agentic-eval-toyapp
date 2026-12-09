@@ -27,10 +27,10 @@ from agentic_eval_toyapp.coordinator import (
 from agentic_eval_toyapp.models import (
     AgentAction,
     AnswerAction,
+    AttachmentMediaType,
+    AttachmentUploadResponse,
     DocumentMetadata,
     ModelRequest,
-    ReportMediaType,
-    ReportUploadResponse,
     RetrievedChunk,
     SearchAction,
 )
@@ -197,10 +197,10 @@ async def test_analysis_route_exports_one_complete_sdk_tree() -> None:
     recorder, exporter = _recorder()
     text = "# Findings\nRevenue increased by 12%."
     report = StoredReport(
-        metadata=ReportUploadResponse(
+        metadata=AttachmentUploadResponse(
             file_id=uuid4(),
             filename="findings.md",
-            media_type=ReportMediaType.MARKDOWN,
+            media_type=AttachmentMediaType.MARKDOWN,
             byte_size=len(text.encode()),
             extracted_text_length=len(text),
             sha256="0" * 64,

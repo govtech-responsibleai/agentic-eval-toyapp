@@ -35,9 +35,9 @@ from agentic_eval_toyapp.coordinator import (
 )
 from agentic_eval_toyapp.models import (
     AgentTurnStatus,
+    AttachmentMediaType,
+    AttachmentUploadResponse,
     DocumentMetadata,
-    ReportMediaType,
-    ReportUploadResponse,
     RetrievedChunk,
     TerminationReason,
 )
@@ -228,10 +228,10 @@ def _attribute(span: ReadableSpan, key: str) -> Any:
 
 def _short_report(text: str) -> StoredReport:
     return StoredReport(
-        metadata=ReportUploadResponse(
+        metadata=AttachmentUploadResponse(
             file_id=uuid4(),
             filename="note.pdf",
-            media_type=ReportMediaType.PDF,
+            media_type=AttachmentMediaType.PDF,
             byte_size=1024,
             extracted_text_length=len(text),
             sha256="0" * 64,

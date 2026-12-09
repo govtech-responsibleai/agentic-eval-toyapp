@@ -23,8 +23,8 @@ from agentic_eval_toyapp.config import (
 )
 from agentic_eval_toyapp.models import (
     AgentTurnResult,
+    AttachmentUploadResponse,
     ConversationMessage,
-    ReportUploadResponse,
     SessionResponse,
 )
 from agentic_eval_toyapp.reports import (
@@ -66,7 +66,7 @@ class _UnavailableReportStore(InMemoryReportStore):
 
     async def list_for_session(
         self, session_id: UUID
-    ) -> tuple[ReportUploadResponse, ...]:
+    ) -> tuple[AttachmentUploadResponse, ...]:
         del session_id
         raise ReportStoreUnavailableError("private Redis connection details")
 
@@ -185,7 +185,7 @@ async def test_unavailable_report_store_fails_readiness_and_report_requests() ->
     response = client.get(f"/api/v1/sessions/{session.session_id}/files")
     assert response.status_code == 503
     assert response.json() == {
-        "code": "report_store_unavailable",
+        "code": "attachment_store_unavailable",
         "message": "The report store is temporarily unavailable.",
     }
     assert "private" not in response.text

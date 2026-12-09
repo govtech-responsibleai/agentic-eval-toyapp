@@ -104,7 +104,7 @@ def test_coordinator_api_analyzes_uploaded_report_with_default_composition() -> 
     assert result["model_calls"] == 2
     assert result["searches"] == 0
     assert result["citations"] == []
-    assert result["report_references"]
+    assert result["attachment_references"]
     assert result["execution_steps"][2]["summary"] == (
         "Inspected 1 report with 12 source spans."
     )

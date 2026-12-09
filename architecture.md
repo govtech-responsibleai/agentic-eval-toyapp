@@ -726,7 +726,7 @@ provider accepts every report.
 
 The model writes Markdown and selects report references. The controller checks
 each declared file ID, locator, and exact excerpt against the authorized
-source. Invalid references are omitted from the typed `report_references`
+source. Invalid references are omitted from the typed `attachment_references`
 field and recorded as non-blocking validation findings; the model's prose
 remains unchanged for evaluation. Semantic
 faithfulness is judged separately. The specialist returns public

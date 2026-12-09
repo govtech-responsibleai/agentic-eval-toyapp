@@ -107,7 +107,7 @@ def validate_coordinator_analysis_turn(payload: object, *, file_id: str) -> None
     result = _result(payload)
     if result.get("status") != "answered" or result.get("searches") != 0:
         raise SmokeTestError("coordinator analysis turn did not finish as expected")
-    references = result.get("report_references")
+    references = result.get("attachment_references")
     if not isinstance(references, list) or not references:
         raise SmokeTestError("coordinator analysis turn returned no report references")
     for reference in cast(list[object], references):

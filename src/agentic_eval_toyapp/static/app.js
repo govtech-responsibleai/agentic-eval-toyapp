@@ -179,7 +179,7 @@ function isMissingSession(error) {
 }
 
 function isMissingReport(error) {
-  return error instanceof ApiRequestError && error.code === "report_not_found";
+  return error instanceof ApiRequestError && error.code === "attachment_not_found";
 }
 
 // A session can expire after its idle period or be removed to free storage
@@ -558,7 +558,7 @@ function renderTurnDetails(result) {
   renderCitations(result.citations, sourceIds);
   renderList(
     reportReferences,
-    (result.report_references || []).map((reference) => {
+    (result.attachment_references || []).map((reference) => {
       const filename = sessionFiles.find((file) => file.file_id === reference.file_id)?.filename
         ?? reference.file_id;
       const locator = reference.locator.kind === "page"

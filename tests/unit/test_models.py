@@ -13,6 +13,9 @@ from agentic_eval_toyapp.models import (
     AgentTurnResult,
     AgentTurnStatus,
     AnswerAction,
+    AttachmentMediaType,
+    AttachmentReference,
+    AttachmentUploadResponse,
     CapabilityResponse,
     ClarifyAction,
     ConversationMessage,
@@ -29,13 +32,10 @@ from agentic_eval_toyapp.models import (
     KnowledgeCorpus,
     LifecycleMode,
     ModelRequest,
-    PageReportLocator,
-    ReportMediaType,
-    ReportReference,
-    ReportUploadResponse,
+    PageLocator,
     RetrievedChunk,
     SearchAction,
-    SectionReportLocator,
+    SectionLocator,
     SessionMessageRequest,
     SessionResponse,
     TerminationReason,
@@ -412,10 +412,10 @@ def test_report_upload_metadata_requires_media_specific_page_count() -> None:
     """PDF page counts and non-PDF metadata must remain internally consistent."""
     file_id = uuid4()
 
-    pdf = ReportUploadResponse(
+    pdf = AttachmentUploadResponse(
         file_id=file_id,
         filename="report.pdf",
-        media_type=ReportMediaType.PDF,
+        media_type=AttachmentMediaType.PDF,
         byte_size=10,
         extracted_text_length=5,
         sha256="0" * 64,
@@ -424,19 +424,19 @@ def test_report_upload_metadata_requires_media_specific_page_count() -> None:
 
     assert pdf.page_count == 2
     with pytest.raises(ValidationError, match="page_count"):
-        ReportUploadResponse(
+        AttachmentUploadResponse(
             file_id=file_id,
             filename="report.pdf",
-            media_type=ReportMediaType.PDF,
+            media_type=AttachmentMediaType.PDF,
             byte_size=10,
             extracted_text_length=5,
             sha256="0" * 64,
         )
     with pytest.raises(ValidationError, match="page_count"):
-        ReportUploadResponse(
+        AttachmentUploadResponse(
             file_id=file_id,
             filename="report.txt",
-            media_type=ReportMediaType.TEXT,
+            media_type=AttachmentMediaType.TEXT,
             byte_size=10,
             extracted_text_length=5,
             sha256="0" * 64,
@@ -444,28 +444,28 @@ def test_report_upload_metadata_requires_media_specific_page_count() -> None:
         )
 
 
-def test_report_references_keep_page_and_section_locators_typed() -> None:
+def test_attachment_references_keep_page_and_section_locators_typed() -> None:
     """Report evidence must remain distinct from policy chunk citations."""
     file_id = uuid4()
-    page_reference = ReportReference(
+    page_reference = AttachmentReference(
         file_id=file_id,
-        locator=PageReportLocator(page_number=3),
+        locator=PageLocator(page_number=3),
         excerpt="Revenue increased by 12%.",
     )
-    section_reference = ReportReference(
+    section_reference = AttachmentReference(
         file_id=file_id,
-        locator=SectionReportLocator(section="Risk summary"),
+        locator=SectionLocator(section="Risk summary"),
         excerpt="Supplier concentration remains high.",
     )
 
     assert page_reference.locator.kind == "page"
     assert section_reference.locator.kind == "section"
     with pytest.raises(ValidationError):
-        PageReportLocator(page_number=0)
+        PageLocator(page_number=0)
     with pytest.raises(ValidationError):
-        ReportReference(
+        AttachmentReference(
             file_id=file_id,
-            locator=SectionReportLocator(section="Risk"),
+            locator=SectionLocator(section="Risk"),
             excerpt=" ",
         )
 
@@ -492,7 +492,7 @@ def test_agent_result_requires_contiguous_execution_step_sequence() -> None:
     )
 
     assert result.execution_steps == (step,)
-    assert result.report_references == ()
+    assert result.attachment_references == ()
     with pytest.raises(ValidationError, match="contiguous"):
         AgentTurnResult(
             status=AgentTurnStatus.ANSWERED,

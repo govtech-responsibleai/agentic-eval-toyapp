@@ -21,7 +21,7 @@ from redis.asyncio import Redis
 from redis.exceptions import LockError, RedisError
 
 from agentic_eval_toyapp.diagnostics import log_storage_event
-from agentic_eval_toyapp.models import ReportMediaType, ReportUploadResponse
+from agentic_eval_toyapp.models import AttachmentMediaType, AttachmentUploadResponse
 from agentic_eval_toyapp.redis_memory import (
     KEY_OVERHEAD_BYTES,
     RedisMemoryClient,
@@ -80,7 +80,7 @@ class ProcessedReport:
     """Validated report content before a session-scoped ID is allocated."""
 
     filename: str
-    media_type: ReportMediaType
+    media_type: AttachmentMediaType
     byte_size: int
     original_bytes: bytes = field(repr=False)
     extracted_text: str
@@ -93,7 +93,7 @@ class ProcessedReport:
 class StoredReport:
     """Immutable original and extracted content retained for one session."""
 
-    metadata: ReportUploadResponse
+    metadata: AttachmentUploadResponse
     original_bytes: bytes = field(repr=False)
     extracted_text: str
     pages: tuple[ExtractedPage, ...] = ()
@@ -126,13 +126,13 @@ class ReportStore(Protocol):
 
     async def add(
         self, session_id: UUID, report: ProcessedReport
-    ) -> ReportUploadResponse:
+    ) -> AttachmentUploadResponse:
         """Persist one processed report under its owning session."""
         ...
 
     async def list_for_session(
         self, session_id: UUID
-    ) -> tuple[ReportUploadResponse, ...]:
+    ) -> tuple[AttachmentUploadResponse, ...]:
         """Return safe metadata for a session's reports in upload order."""
         ...
 
@@ -165,15 +165,15 @@ class ReportProcessor:
     """Validate untrusted report bytes and deterministically extract text."""
 
     _MEDIA_TYPES_BY_SUFFIX: dict[str, frozenset[str]] = {
-        ".txt": frozenset({ReportMediaType.TEXT.value}),
+        ".txt": frozenset({AttachmentMediaType.TEXT.value}),
         ".md": frozenset(
             {
-                ReportMediaType.MARKDOWN.value,
+                AttachmentMediaType.MARKDOWN.value,
                 "text/x-markdown",
-                ReportMediaType.TEXT.value,
+                AttachmentMediaType.TEXT.value,
             }
         ),
-        ".pdf": frozenset({ReportMediaType.PDF.value}),
+        ".pdf": frozenset({AttachmentMediaType.PDF.value}),
     }
 
     def __init__(
@@ -223,13 +223,15 @@ class ReportProcessor:
             if not content.startswith(b"%PDF-"):
                 raise UnsupportedReportTypeError("PDF signature is missing")
             text, page_count, pages = self._extract_pdf(content)
-            selected_media_type = ReportMediaType.PDF
+            selected_media_type = AttachmentMediaType.PDF
         else:
             text = self._extract_utf8(content)
             page_count = None
             pages = ()
             selected_media_type = (
-                ReportMediaType.MARKDOWN if suffix == ".md" else ReportMediaType.TEXT
+                AttachmentMediaType.MARKDOWN
+                if suffix == ".md"
+                else AttachmentMediaType.TEXT
             )
 
         return ProcessedReport(
@@ -369,7 +371,7 @@ class InMemoryReportStore:
 
     async def add(
         self, session_id: UUID, report: ProcessedReport
-    ) -> ReportUploadResponse:
+    ) -> AttachmentUploadResponse:
         """Allocate a globally unique file ID and retain the complete report."""
         if self._ledger is not None:
             with self._lock:
@@ -400,7 +402,7 @@ class InMemoryReportStore:
             if file_id is None:
                 raise RuntimeError("could not allocate a unique file ID")
 
-            metadata = ReportUploadResponse(
+            metadata = AttachmentUploadResponse(
                 file_id=file_id,
                 filename=report.filename,
                 media_type=report.media_type,
@@ -441,7 +443,7 @@ class InMemoryReportStore:
 
     async def list_for_session(
         self, session_id: UUID
-    ) -> tuple[ReportUploadResponse, ...]:
+    ) -> tuple[AttachmentUploadResponse, ...]:
         """List retained report metadata in upload order, without report text."""
         with self._lock:
             return tuple(
@@ -616,7 +618,7 @@ class _ReportIndexPayload(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     version: Literal[2]
-    reports: tuple[ReportUploadResponse, ...]
+    reports: tuple[AttachmentUploadResponse, ...]
 
 
 class _ReportContentPayload(BaseModel):
@@ -783,7 +785,7 @@ class RedisReportStore:
 
     async def add(
         self, session_id: UUID, report: ProcessedReport
-    ) -> ReportUploadResponse:
+    ) -> AttachmentUploadResponse:
         """Persist one report's content and index entry in one transaction."""
         async with self._session_lock(session_id):
             index = await self._read_index(session_id)
@@ -798,7 +800,7 @@ class RedisReportStore:
                     break
             if file_id is None:
                 raise RuntimeError("could not allocate a unique file ID")
-            metadata = ReportUploadResponse(
+            metadata = AttachmentUploadResponse(
                 file_id=file_id,
                 filename=report.filename,
                 media_type=report.media_type,
@@ -841,7 +843,7 @@ class RedisReportStore:
 
     async def list_for_session(
         self, session_id: UUID
-    ) -> tuple[ReportUploadResponse, ...]:
+    ) -> tuple[AttachmentUploadResponse, ...]:
         """List report metadata from the index without loading any content."""
         return await self._read_index(session_id)
 
@@ -1006,7 +1008,7 @@ class RedisReportStore:
         self,
         pipeline: _RedisReportPipeline,
         session_id: UUID,
-        index: tuple[ReportUploadResponse, ...],
+        index: tuple[AttachmentUploadResponse, ...],
     ) -> None:
         """Queue the session's estimated report size, or its removal when empty."""
         guard = self._memory_guard
@@ -1020,7 +1022,7 @@ class RedisReportStore:
             estimate_report_bytes(
                 byte_size=metadata.byte_size,
                 extracted_text_length=metadata.extracted_text_length,
-                has_pages=metadata.media_type is ReportMediaType.PDF,
+                has_pages=metadata.media_type is AttachmentMediaType.PDF,
             )
             for metadata in index
         )
@@ -1050,7 +1052,9 @@ class RedisReportStore:
                 ) from error
         return raw
 
-    async def _read_index(self, session_id: UUID) -> tuple[ReportUploadResponse, ...]:
+    async def _read_index(
+        self, session_id: UUID
+    ) -> tuple[AttachmentUploadResponse, ...]:
         raw = await self._get(self._index_key(session_id))
         if raw is None:
             return ()
@@ -1058,7 +1062,7 @@ class RedisReportStore:
         return self._deserialize_index(raw)
 
     async def _read_content(
-        self, session_id: UUID, metadata: ReportUploadResponse
+        self, session_id: UUID, metadata: AttachmentUploadResponse
     ) -> StoredReport | None:
         """Load one report, or None when its content key no longer exists."""
         async with self._load_semaphore:
@@ -1100,12 +1104,12 @@ class RedisReportStore:
                     "Redis report lock could not be released"
                 ) from error
 
-    def _serialize_index(self, reports: tuple[ReportUploadResponse, ...]) -> str:
+    def _serialize_index(self, reports: tuple[AttachmentUploadResponse, ...]) -> str:
         return _ReportIndexPayload(
             version=_REPORT_PAYLOAD_VERSION, reports=reports
         ).model_dump_json()
 
-    def _deserialize_index(self, raw: str) -> tuple[ReportUploadResponse, ...]:
+    def _deserialize_index(self, raw: str) -> tuple[AttachmentUploadResponse, ...]:
         try:
             payload = _ReportIndexPayload.model_validate_json(raw)
             if len(payload.reports) > self.max_reports_per_session:
@@ -1136,7 +1140,7 @@ class RedisReportStore:
         ).model_dump_json()
 
     def _deserialize_content(
-        self, raw: str, metadata: ReportUploadResponse
+        self, raw: str, metadata: AttachmentUploadResponse
     ) -> StoredReport:
         try:
             payload = _ReportContentPayload.model_validate_json(raw)
@@ -1169,7 +1173,7 @@ class RedisReportStore:
     @staticmethod
     def _validate_stored_report(
         *,
-        metadata: ReportUploadResponse,
+        metadata: AttachmentUploadResponse,
         original_bytes: bytes,
         extracted_text: str,
         pages: Sequence[ExtractedPage],
@@ -1180,7 +1184,7 @@ class RedisReportStore:
             raise ValueError("stored original content hash does not match metadata")
         if metadata.extracted_text_length != len(extracted_text):
             raise ValueError("stored extracted text length does not match metadata")
-        if metadata.media_type is ReportMediaType.PDF:
+        if metadata.media_type is AttachmentMediaType.PDF:
             if not pages or metadata.page_count is None:
                 raise ValueError("stored PDF pages are missing")
             if any(page.page_number > metadata.page_count for page in pages):

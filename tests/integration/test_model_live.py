@@ -23,7 +23,7 @@ from agentic_eval_toyapp.models import (
     ClarifyAction,
     ModelRequest,
     SearchAction,
-    SectionReportLocator,
+    SectionLocator,
 )
 from agentic_eval_toyapp.orchestration_models import (
     CoordinatorActionKind,
@@ -126,7 +126,7 @@ async def test_configured_model_returns_a_valid_report_analysis_action() -> None
             blocks=(
                 SourceBlock(
                     file_id=uuid4(),
-                    locator=SectionReportLocator(section="Document"),
+                    locator=SectionLocator(section="Document"),
                     text="Revenue increased by 18% in the quarter.",
                 ),
             ),

@@ -10,7 +10,7 @@ from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 from tests.support.fake_clock import FakeClock
 
-from agentic_eval_toyapp.models import ReportMediaType
+from agentic_eval_toyapp.models import AttachmentMediaType
 from agentic_eval_toyapp.reports import (
     ExtractedPage,
     InMemoryReportStore,
@@ -70,7 +70,7 @@ def _processed_report(text: str = "Findings") -> ProcessedReport:
     content = text.encode()
     return ProcessedReport(
         filename="report.txt",
-        media_type=ReportMediaType.TEXT,
+        media_type=AttachmentMediaType.TEXT,
         byte_size=len(content),
         original_bytes=content,
         extracted_text=text,
@@ -99,7 +99,7 @@ def test_text_and_markdown_processing_is_reproducible() -> None:
     assert text_report.extracted_text == "Revenue rose 12%.\n第二行"
     assert text_report.sha256 == hashlib.sha256(content).hexdigest()
     assert text_report.pages == ()
-    assert markdown_report.media_type is ReportMediaType.MARKDOWN
+    assert markdown_report.media_type is AttachmentMediaType.MARKDOWN
 
 
 def test_text_pdf_preserves_page_numbers_and_combined_text() -> None:
@@ -115,7 +115,7 @@ def test_text_pdf_preserves_page_numbers_and_combined_text() -> None:
         content=content,
     )
 
-    assert report.media_type is ReportMediaType.PDF
+    assert report.media_type is AttachmentMediaType.PDF
     assert report.original_bytes == content
     assert report.extracted_text == (
         "Revenue increased by 12 percent.\n\nRisk remains high."
@@ -305,7 +305,7 @@ def _pdf_like_report() -> ProcessedReport:
     content = b"%PDF-fake-original-bytes"
     return ProcessedReport(
         filename="report.pdf",
-        media_type=ReportMediaType.PDF,
+        media_type=AttachmentMediaType.PDF,
         byte_size=len(content),
         original_bytes=content,
         extracted_text="alpha\n\ngamma!",

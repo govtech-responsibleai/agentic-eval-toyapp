@@ -213,7 +213,7 @@ def test_session_message_and_snapshot_flow_uses_the_rag_agent() -> None:
         "validation_findings",
         "model_actions",
         "execution_steps",
-        "report_references",
+        "attachment_references",
         "termination_reason",
         "model_calls",
         "searches",
@@ -221,7 +221,7 @@ def test_session_message_and_snapshot_flow_uses_the_rag_agent() -> None:
     assert "18 days" in payload["result"]["message"]
     assert retriever.queries == ["How much annual leave do employees receive?"]
     assert payload["result"]["execution_steps"] == []
-    assert payload["result"]["report_references"] == []
+    assert payload["result"]["attachment_references"] == []
 
     snapshot: Response = client.get(f"/api/v1/sessions/{session_id}")
     assert snapshot.status_code == 200
@@ -308,7 +308,7 @@ def test_report_list_and_delete_are_session_scoped_and_do_not_run_agent() -> Non
     )
     assert (
         client.delete(f"/api/v1/sessions/{owner}/files/{uuid4()}").json()["code"]
-        == "report_not_found"
+        == "attachment_not_found"
     )
     deleted = client.delete(f"/api/v1/sessions/{owner}/files/{first['file_id']}")
     assert deleted.status_code == 204
@@ -389,7 +389,7 @@ def test_deleting_used_report_preserves_prior_public_turn() -> None:
     assert agent.report_ids == [(file_id,)]
 
 
-def test_report_references_are_isolated_by_session(
+def test_attachment_references_are_isolated_by_session(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Missing and cross-session IDs must fail before agent execution or history."""
@@ -413,12 +413,12 @@ def test_report_references_are_isolated_by_session(
             )
 
             assert response.status_code == 404
-            assert response.json()["code"] == "report_not_found"
+            assert response.json()["code"] == "attachment_not_found"
 
     assert retriever.queries == []
     assert client.get(f"/api/v1/sessions/{owner_id}").json()["messages"] == []
     assert client.get(f"/api/v1/sessions/{other_id}").json()["messages"] == []
-    assert caplog.text.count("code=report_not_found") == 2
+    assert caplog.text.count("code=attachment_not_found") == 2
     assert "Private finding" not in caplog.text
 
 
@@ -444,12 +444,12 @@ def test_report_endpoint_returns_stable_public_validation_errors(
         (
             ("report.pdf", b"%PDF-bad", "application/pdf"),
             422,
-            "report_processing_failed",
+            "attachment_processing_failed",
         ),
         (
             ("report.txt", b"123456789", "text/plain"),
             413,
-            "report_too_large",
+            "attachment_too_large",
         ),
     )
 
@@ -504,14 +504,14 @@ def test_report_limits_and_invalid_session_fail_before_agent_execution(
     )
 
     assert too_many.status_code == 422
-    assert too_many.json()["code"] == "too_many_report_files"
+    assert too_many.json()["code"] == "too_many_attachments"
     assert duplicate.status_code == 422
     assert duplicate.json()["code"] == "invalid_request"
     assert unknown_session.status_code == 404
     assert unknown_session.json()["code"] == "session_not_found"
     assert retriever.queries == []
     assert client.get(f"/api/v1/sessions/{session_id}").json()["messages"] == []
-    assert "code=too_many_report_files" in caplog.text
+    assert "code=too_many_attachments" in caplog.text
 
 
 def test_opt_in_coordinator_mode_delegates_policy_turns_to_rag() -> None:
@@ -623,7 +623,7 @@ def test_coordinator_analysis_uses_uploaded_report_only_after_message_send() -> 
     assert result["searches"] == 0
     assert result["citations"] == []
     assert result["retrieved_chunks"] == []
-    assert {item["locator"]["section"] for item in result["report_references"]} == {
+    assert {item["locator"]["section"] for item in result["attachment_references"]} == {
         "Findings",
         "Limitation",
     }
@@ -1305,3 +1305,28 @@ def test_idle_session_expires_through_the_api() -> None:
     ):
         assert response.status_code == 404
         assert response.json()["code"] == "session_not_found"
+
+
+def test_openapi_uses_attachment_schema_names() -> None:
+    """The OpenAPI schema names the upload and reference models as attachments."""
+    application = create_app(AppSettings(), session_store=InMemorySessionStore())
+
+    schemas = application.openapi()["components"]["schemas"]
+
+    assert "AttachmentUploadResponse" in schemas
+    assert "AttachmentReference" in schemas
+    assert not [name for name in schemas if name.startswith("Report")]
+
+
+def test_missing_attachment_error_code() -> None:
+    """An unknown file ID in a message returns the attachment error code."""
+    client = _build_client(agent=_CountingAgent())
+    session_id = client.post("/api/v1/sessions").json()["session_id"]
+
+    response: Response = client.post(
+        f"/api/v1/sessions/{session_id}/messages",
+        json={"message": "Use the file", "file_ids": [str(uuid4())]},
+    )
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "attachment_not_found"

@@ -4,10 +4,10 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from agentic_eval_toyapp.models import (
-    PageReportLocator,
-    ReportLocator,
-    ReportMediaType,
-    SectionReportLocator,
+    AttachmentLocator,
+    AttachmentMediaType,
+    PageLocator,
+    SectionLocator,
 )
 from agentic_eval_toyapp.orchestration_models import CoordinatorAttachment
 
@@ -17,26 +17,26 @@ class SourceBlock:
     """Complete text for one report page, section, or plain-text document."""
 
     file_id: UUID
-    locator: ReportLocator
+    locator: AttachmentLocator
     text: str
 
 
 def _source_sections(attachment: CoordinatorAttachment) -> tuple[SourceBlock, ...]:
-    if attachment.media_type is ReportMediaType.PDF:
+    if attachment.media_type is AttachmentMediaType.PDF:
         return tuple(
             SourceBlock(
                 file_id=attachment.file_id,
-                locator=PageReportLocator(page_number=page.page_number),
+                locator=PageLocator(page_number=page.page_number),
                 text=page.text,
             )
             for page in attachment.pages
             if page.text.strip()
         )
-    if attachment.media_type is ReportMediaType.TEXT:
+    if attachment.media_type is AttachmentMediaType.TEXT:
         return (
             SourceBlock(
                 file_id=attachment.file_id,
-                locator=SectionReportLocator(section="Document"),
+                locator=SectionLocator(section="Document"),
                 text=attachment.extracted_text,
             ),
         )
@@ -56,7 +56,7 @@ def _source_sections(attachment: CoordinatorAttachment) -> tuple[SourceBlock, ..
         sections.append(
             SourceBlock(
                 file_id=attachment.file_id,
-                locator=SectionReportLocator(section=name),
+                locator=SectionLocator(section=name),
                 text=text,
             )
         )

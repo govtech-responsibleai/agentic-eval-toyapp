@@ -23,6 +23,8 @@ from agentic_eval_toyapp.models import (
     AgentTurnResult,
     AgentTurnStatus,
     AnswerAction,
+    AttachmentMediaType,
+    AttachmentUploadResponse,
     ControllerEventKind,
     ConversationMessage,
     ConversationRole,
@@ -30,8 +32,6 @@ from agentic_eval_toyapp.models import (
     ExecutionAgent,
     ExecutionStatus,
     ExecutionStep,
-    ReportMediaType,
-    ReportUploadResponse,
     TerminationReason,
 )
 from agentic_eval_toyapp.orchestration_models import (
@@ -54,10 +54,10 @@ from agentic_eval_toyapp.reports import StoredReport
 
 
 def _report(text: str = "Revenue increased by 12%.") -> StoredReport:
-    metadata = ReportUploadResponse(
+    metadata = AttachmentUploadResponse(
         file_id=uuid4(),
         filename="quarterly.md",
-        media_type=ReportMediaType.MARKDOWN,
+        media_type=AttachmentMediaType.MARKDOWN,
         byte_size=len(text.encode()),
         extracted_text_length=len(text),
         sha256="0" * 64,

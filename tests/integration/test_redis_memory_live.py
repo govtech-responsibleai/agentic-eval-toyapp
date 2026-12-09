@@ -24,9 +24,9 @@ from redis.asyncio import Redis
 from agentic_eval_toyapp.models import (
     AgentTurnResult,
     AgentTurnStatus,
+    AttachmentMediaType,
     ClarifyAction,
     ConversationMessage,
-    ReportMediaType,
     TerminationReason,
 )
 from agentic_eval_toyapp.redis_memory import (
@@ -71,7 +71,7 @@ def _report(size: int) -> ProcessedReport:
     content = text.encode()
     return ProcessedReport(
         filename="r.txt",
-        media_type=ReportMediaType.TEXT,
+        media_type=AttachmentMediaType.TEXT,
         byte_size=len(content),
         original_bytes=content,
         extracted_text=text,

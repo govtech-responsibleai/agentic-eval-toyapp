@@ -9,7 +9,7 @@ from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from agentic_eval_toyapp.coordinator import CoordinatorAgent
-from agentic_eval_toyapp.models import ReportMediaType, SectionReportLocator
+from agentic_eval_toyapp.models import AttachmentMediaType, SectionLocator
 from agentic_eval_toyapp.orchestration_models import (
     CoordinatorAttachment,
     CoordinatorAttachmentPage,
@@ -21,12 +21,12 @@ from agentic_eval_toyapp.reports import InMemoryReportStore, ReportProcessor
 def _attachment(
     text: str,
     *,
-    media_type: ReportMediaType = ReportMediaType.TEXT,
+    media_type: AttachmentMediaType = AttachmentMediaType.TEXT,
     pages: tuple[CoordinatorAttachmentPage, ...] = (),
 ) -> CoordinatorAttachment:
     return CoordinatorAttachment(
         file_id=uuid4(),
-        filename="report.pdf" if media_type is ReportMediaType.PDF else "report.md",
+        filename="report.pdf" if media_type is AttachmentMediaType.PDF else "report.md",
         media_type=media_type,
         byte_size=max(1, len(text.encode())),
         extracted_text=text,
@@ -108,7 +108,7 @@ def test_large_markdown_report_preserves_all_sections() -> None:
     assert len(text) > 50_000
     assert len(blocks) == 34
     locator = blocks[-1].locator
-    assert isinstance(locator, SectionReportLocator)
+    assert isinstance(locator, SectionLocator)
     assert locator.section == "Section 33"
     assert "Finding 33 is documented." in blocks[-1].text
 
@@ -121,7 +121,7 @@ def test_pdf_pages_keep_original_numbers_and_ignore_blank_pages() -> None:
     )
     report = _attachment(
         "Revenue rose.\n\nRisk increased.",
-        media_type=ReportMediaType.PDF,
+        media_type=AttachmentMediaType.PDF,
         pages=pages,
     )
 
@@ -136,7 +136,7 @@ def test_pdf_pages_keep_original_numbers_and_ignore_blank_pages() -> None:
 def test_duplicate_markdown_headings_get_distinct_locators() -> None:
     """Repeated headings must not create ambiguous reference matches."""
     report = _attachment(
-        "# Findings\nOne.\n# Findings\nTwo.", media_type=ReportMediaType.MARKDOWN
+        "# Findings\nOne.\n# Findings\nTwo.", media_type=AttachmentMediaType.MARKDOWN
     )
 
     blocks = source_blocks((report,))

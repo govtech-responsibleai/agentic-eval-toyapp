@@ -8,10 +8,10 @@ from pydantic import Field, StringConstraints, model_validator
 
 from agentic_eval_toyapp.models import (
     ApiModel,
+    AttachmentMediaType,
     ConversationMessage,
     FilenameString,
     NonEmptyString,
-    ReportMediaType,
 )
 
 CoordinatorText = Annotated[
@@ -41,7 +41,7 @@ class CoordinatorAttachment(ApiModel):
 
     file_id: UUID
     filename: FilenameString
-    media_type: ReportMediaType
+    media_type: AttachmentMediaType
     byte_size: int = Field(gt=0)
     extracted_text: NonEmptyString
     pages: tuple[CoordinatorAttachmentPage, ...] = ()

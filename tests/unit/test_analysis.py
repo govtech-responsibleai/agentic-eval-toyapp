@@ -27,10 +27,10 @@ from agentic_eval_toyapp.analysis_models import (
 from agentic_eval_toyapp.diagnostics import CompletionDiagnostics
 from agentic_eval_toyapp.models import (
     AgentTurnStatus,
-    PageReportLocator,
-    ReportMediaType,
-    ReportReference,
-    SectionReportLocator,
+    AttachmentMediaType,
+    AttachmentReference,
+    PageLocator,
+    SectionLocator,
     TerminationReason,
     ValidationFindingCode,
 )
@@ -49,12 +49,12 @@ from agentic_eval_toyapp.report_sources import SourceBlock
 
 
 def _attachment(
-    text: str, *, media_type: ReportMediaType = ReportMediaType.TEXT
+    text: str, *, media_type: AttachmentMediaType = AttachmentMediaType.TEXT
 ) -> CoordinatorAttachment:
     return CoordinatorAttachment(
         file_id=uuid4(),
         filename="report.md"
-        if media_type is ReportMediaType.MARKDOWN
+        if media_type is AttachmentMediaType.MARKDOWN
         else "report.txt",
         media_type=media_type,
         byte_size=len(text.encode()),
@@ -140,8 +140,8 @@ async def test_short_report_returns_one_grounded_answer_without_policy_search() 
     assert result.searches == 0
     assert result.citations == ()
     assert result.retrieved_chunks == ()
-    assert len(result.report_references) == 1
-    assert result.report_references[0].excerpt in report.extracted_text
+    assert len(result.attachment_references) == 1
+    assert result.attachment_references[0].excerpt in report.extracted_text
     assert [step.action.value for step in result.execution_steps] == [
         "inspect_content",
         "answer",
@@ -156,7 +156,7 @@ async def test_long_report_is_supplied_in_full_to_one_model_call() -> None:
         .read_text(encoding="utf-8")
         .strip()
     )
-    report = _attachment(report_text, media_type=ReportMediaType.MARKDOWN)
+    report = _attachment(report_text, media_type=AttachmentMediaType.MARKDOWN)
     provider = _ScriptedProvider((AnalysisAnswerAction(markdown="Report reviewed."),))
 
     result = await _agent(provider).run(
@@ -232,7 +232,7 @@ async def test_long_answer_and_thirteen_references_fit_analysis_contract() -> No
             blocks=(
                 SourceBlock(
                     file_id=report_id,
-                    locator=SectionReportLocator(section="Document"),
+                    locator=SectionLocator(section="Document"),
                     text=" ".join(f"Finding {index}." for index in range(13)),
                 ),
             ),
@@ -247,9 +247,9 @@ async def test_long_answer_and_thirteen_references_fit_analysis_contract() -> No
 
 def test_analysis_answer_and_reference_bounds_remain_finite() -> None:
     """A generous demo allowance must still reject unbounded provider output."""
-    reference = ReportReference(
+    reference = AttachmentReference(
         file_id=uuid4(),
-        locator=SectionReportLocator(section="Document"),
+        locator=SectionLocator(section="Document"),
         excerpt="Source finding.",
     )
 
@@ -270,14 +270,14 @@ async def test_invalid_reference_is_not_presented_as_valid_evidence(
 ) -> None:
     """Wrong file IDs and fabricated excerpts produce findings, not citations."""
     report = _attachment("Revenue rose 18%.")
-    wrong = ReportReference(
+    wrong = AttachmentReference(
         file_id=uuid4(),
-        locator=SectionReportLocator(section="Document"),
+        locator=SectionLocator(section="Document"),
         excerpt="Revenue rose 18%.",
     )
-    missing = ReportReference(
+    missing = AttachmentReference(
         file_id=report.file_id,
-        locator=SectionReportLocator(section="Document"),
+        locator=SectionLocator(section="Document"),
         excerpt="Profit rose 99%.",
     )
     provider = _ScriptedProvider(
@@ -295,15 +295,15 @@ async def test_invalid_reference_is_not_presented_as_valid_evidence(
 
     assert result.status is AgentTurnStatus.ANSWERED
     assert result.message == "Profit rose 99%."
-    assert result.report_references == ()
+    assert result.attachment_references == ()
     assert {finding.code for finding in result.validation_findings} == {
         ValidationFindingCode.REPORT_REFERENCE_INVALID,
         ValidationFindingCode.REPORT_EXCERPT_NOT_FOUND,
     }
     assert len(caplog.records) == 1
     assert "code=report_reference_inconsistency" in caplog.text
-    assert "report_reference_invalid" in caplog.text
-    assert "report_excerpt_not_found" in caplog.text
+    assert "attachment_reference_invalid" in caplog.text
+    assert "attachment_excerpt_not_found" in caplog.text
     assert "Revenue rose 18%" not in caplog.text
 
 
@@ -334,7 +334,7 @@ async def test_live_analysis_logs_invalid_schema_without_report_content(
         blocks=(
             SourceBlock(
                 file_id=uuid4(),
-                locator=SectionReportLocator(section="Document"),
+                locator=SectionLocator(section="Document"),
                 text="private report source text",
             ),
         ),
@@ -379,14 +379,14 @@ async def test_pdf_reference_requires_supplied_page_and_exact_excerpt() -> None:
     report = CoordinatorAttachment(
         file_id=uuid4(),
         filename="report.pdf",
-        media_type=ReportMediaType.PDF,
+        media_type=AttachmentMediaType.PDF,
         byte_size=20,
         extracted_text="Risk is high.",
         pages=(CoordinatorAttachmentPage(page_number=3, text="Risk is high."),),
     )
-    wrong_page = ReportReference(
+    wrong_page = AttachmentReference(
         file_id=report.file_id,
-        locator=PageReportLocator(page_number=2),
+        locator=PageLocator(page_number=2),
         excerpt="Risk is high.",
     )
     provider = _ScriptedProvider(
@@ -397,7 +397,7 @@ async def test_pdf_reference_requires_supplied_page_and_exact_excerpt() -> None:
         AnalysisHandoffRequest(task="Summarise", attachments=(report,))
     )
 
-    assert result.report_references == ()
+    assert result.attachment_references == ()
     assert (
         result.validation_findings[0].code
         is ValidationFindingCode.REPORT_REFERENCE_INVALID
@@ -409,7 +409,7 @@ async def test_conflicting_sections_reach_one_direct_model_request() -> None:
     """The planner must preserve contradictory report claims for model judgment."""
     report = _attachment(
         "# Operations\nRevenue rose 18%.\n# Finance\nRevenue fell 4%.",
-        media_type=ReportMediaType.MARKDOWN,
+        media_type=AttachmentMediaType.MARKDOWN,
     )
     provider = _ScriptedProvider(
         (AnalysisAnswerAction(markdown="The two sections conflict."),)
@@ -435,7 +435,7 @@ async def test_blank_pdf_page_handoff_requests_usable_report_text() -> None:
     report = CoordinatorAttachment(
         file_id=uuid4(),
         filename="report.pdf",
-        media_type=ReportMediaType.PDF,
+        media_type=AttachmentMediaType.PDF,
         byte_size=20,
         extracted_text="Metadata only",
         pages=(),
@@ -499,7 +499,7 @@ async def test_openai_analysis_provider_uses_strict_schema_and_validates_action(
             blocks=(
                 SourceBlock(
                     file_id=report_id,
-                    locator=SectionReportLocator(section="Document"),
+                    locator=SectionLocator(section="Document"),
                     text="Revenue rose 18%.",
                 ),
             ),

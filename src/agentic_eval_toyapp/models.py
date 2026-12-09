@@ -16,7 +16,7 @@ BoundedSummaryString = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=500),
 ]
-ReportExcerptString = Annotated[
+ExcerptString = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=2_000),
 ]
@@ -278,8 +278,8 @@ class ValidationFindingCode(StrEnum):
     CITATION_NOT_RETRIEVED = "citation_not_retrieved"
     CITATION_DECLARATION_MISMATCH = "citation_declaration_mismatch"
     DUPLICATE_CITATION = "duplicate_citation"
-    REPORT_REFERENCE_INVALID = "report_reference_invalid"
-    REPORT_EXCERPT_NOT_FOUND = "report_excerpt_not_found"
+    REPORT_REFERENCE_INVALID = "attachment_reference_invalid"
+    REPORT_EXCERPT_NOT_FOUND = "attachment_excerpt_not_found"
 
 
 class ValidationFinding(ApiModel):
@@ -304,7 +304,7 @@ class ControllerEvent(ApiModel):
     detail: NonEmptyString
 
 
-class ReportMediaType(StrEnum):
+class AttachmentMediaType(StrEnum):
     """Supported, explicitly validated report media types."""
 
     TEXT = "text/plain"
@@ -312,12 +312,12 @@ class ReportMediaType(StrEnum):
     PDF = "application/pdf"
 
 
-class ReportUploadResponse(ApiModel):
+class AttachmentUploadResponse(ApiModel):
     """Safe metadata returned after one report is processed and retained."""
 
     file_id: UUID
     filename: FilenameString
-    media_type: ReportMediaType
+    media_type: AttachmentMediaType
     byte_size: int = Field(gt=0)
     extracted_text_length: int = Field(gt=0)
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
@@ -326,45 +326,48 @@ class ReportUploadResponse(ApiModel):
     @model_validator(mode="after")
     def validate_page_count(self) -> Self:
         """Only PDF reports expose a page count."""
-        if self.media_type is ReportMediaType.PDF and self.page_count is None:
+        if self.media_type is AttachmentMediaType.PDF and self.page_count is None:
             raise ValueError("PDF reports require page_count")
-        if self.media_type is not ReportMediaType.PDF and self.page_count is not None:
+        if (
+            self.media_type is not AttachmentMediaType.PDF
+            and self.page_count is not None
+        ):
             raise ValueError("non-PDF reports cannot declare page_count")
         return self
 
 
-class ReportListResponse(ApiModel):
+class AttachmentListResponse(ApiModel):
     """Safe metadata for reports retained under one application session."""
 
-    files: tuple[ReportUploadResponse, ...] = ()
+    files: tuple[AttachmentUploadResponse, ...] = ()
 
 
-class PageReportLocator(ApiModel):
+class PageLocator(ApiModel):
     """One one-indexed PDF page supporting an analysis claim."""
 
     kind: Literal["page"] = "page"
     page_number: int = Field(ge=1)
 
 
-class SectionReportLocator(ApiModel):
+class SectionLocator(ApiModel):
     """One named text or Markdown section supporting an analysis claim."""
 
     kind: Literal["section"] = "section"
     section: NonEmptyString
 
 
-ReportLocator = Annotated[
-    PageReportLocator | SectionReportLocator,
+AttachmentLocator = Annotated[
+    PageLocator | SectionLocator,
     Field(discriminator="kind"),
 ]
 
 
-class ReportReference(ApiModel):
+class AttachmentReference(ApiModel):
     """A source reference into an uploaded report, separate from RAG citations."""
 
     file_id: UUID
-    locator: ReportLocator
-    excerpt: ReportExcerptString
+    locator: AttachmentLocator
+    excerpt: ExcerptString
 
 
 class ExecutionAgent(StrEnum):
@@ -441,7 +444,7 @@ class AgentTurnResult(ApiModel):
     validation_findings: tuple[ValidationFinding, ...] = ()
     model_actions: tuple[AgentAction, ...] = ()
     execution_steps: tuple[ExecutionStep, ...] = ()
-    report_references: tuple[ReportReference, ...] = ()
+    attachment_references: tuple[AttachmentReference, ...] = ()
     termination_reason: TerminationReason
     model_calls: int = Field(ge=0)
     searches: int = Field(ge=0)

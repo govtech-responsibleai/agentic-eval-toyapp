@@ -15,7 +15,7 @@ from anyio import to_thread
 from redis.exceptions import ConnectionError
 from tests.support.fake_redis_memory import FakeMemoryState
 
-from agentic_eval_toyapp.models import ReportMediaType, ReportUploadResponse
+from agentic_eval_toyapp.models import AttachmentMediaType, AttachmentUploadResponse
 from agentic_eval_toyapp.redis_memory import RedisMemoryGuard, StorageCapacityError
 from agentic_eval_toyapp.reports import (
     ExtractedPage,
@@ -43,7 +43,7 @@ def _processed_report(text: str, *, filename: str = "report.txt") -> ProcessedRe
     content = text.encode()
     return ProcessedReport(
         filename=filename,
-        media_type=ReportMediaType.TEXT,
+        media_type=AttachmentMediaType.TEXT,
         byte_size=len(content),
         original_bytes=content,
         extracted_text=text,
@@ -59,7 +59,7 @@ def _pdf_report() -> ProcessedReport:
     )
     return ProcessedReport(
         filename="report.pdf",
-        media_type=ReportMediaType.PDF,
+        media_type=AttachmentMediaType.PDF,
         byte_size=len(content),
         original_bytes=content,
         extracted_text="\n\n".join(page.text for page in pages),
@@ -420,7 +420,7 @@ def _stored(
 ) -> StoredReport:
     del session_id
     return StoredReport(
-        metadata=ReportUploadResponse(
+        metadata=AttachmentUploadResponse(
             file_id=file_id,
             filename=processed.filename,
             media_type=processed.media_type,

@@ -83,7 +83,7 @@ def _coordinator_payload(*, action: str) -> dict[str, object]:
             "retrieved_chunks": [{"chunk_id": "LEAVE-001#1"}]
             if action == "route_rag"
             else [],
-            "report_references": [{"file_id": "report-id"}]
+            "attachment_references": [{"file_id": "report-id"}]
             if action == "route_analysis"
             else [],
             "execution_steps": [
@@ -123,7 +123,7 @@ def test_container_smoke_accepts_coordinator_rag_and_analysis_paths() -> None:
         ("route_rag", "citations", []),
         ("route_rag", "retrieved_chunks", []),
         ("route_rag", "execution_steps", []),
-        ("route_analysis", "report_references", []),
+        ("route_analysis", "attachment_references", []),
         ("route_analysis", "searches", 1),
         ("route_analysis", "execution_steps", []),
     ],

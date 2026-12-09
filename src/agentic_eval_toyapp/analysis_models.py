@@ -7,9 +7,9 @@ from pydantic import Field, StringConstraints
 
 from agentic_eval_toyapp.models import (
     ApiModel,
+    AttachmentReference,
     ConversationMessage,
     NonEmptyString,
-    ReportReference,
 )
 from agentic_eval_toyapp.report_sources import SourceBlock
 
@@ -33,7 +33,7 @@ class AnalysisAnswerAction(ApiModel):
 
     kind: Literal["answer"] = "answer"
     markdown: AnalysisAnswerText
-    references: tuple[ReportReference, ...] = Field(default=(), max_length=64)
+    references: tuple[AttachmentReference, ...] = Field(default=(), max_length=64)
 
 
 class AnalysisClarifyAction(ApiModel):

@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from agentic_eval_toyapp.models import ReportMediaType
+from agentic_eval_toyapp.models import AttachmentMediaType
 from agentic_eval_toyapp.orchestration_models import (
     AnalysisHandoffRequest,
     CoordinatorAction,
@@ -22,7 +22,7 @@ def _attachment() -> CoordinatorAttachment:
     return CoordinatorAttachment(
         file_id=uuid4(),
         filename="report.md",
-        media_type=ReportMediaType.MARKDOWN,
+        media_type=AttachmentMediaType.MARKDOWN,
         byte_size=20,
         extracted_text="Revenue increased.",
     )

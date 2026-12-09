@@ -289,7 +289,7 @@ class _LangfuseAnalysisTrace:
             metadata={
                 "status": result.status.value,
                 "termination_reason": result.termination_reason.value,
-                "report_reference_count": len(result.report_references),
+                "report_reference_count": len(result.attachment_references),
             },
         )
 

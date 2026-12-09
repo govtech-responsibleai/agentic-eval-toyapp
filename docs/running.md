@@ -58,7 +58,7 @@ clarify directly and records public coordinator and RAG actions in
 the existing FAISS-backed RAG agent; a `route_analysis` decision sends selected
 report content to the analysis specialist. The specialist receives the full
 extracted report in one model call, using a separate configurable 16,384-token
-output allowance by default. The result's `report_references` identify exact
+output allowance by default. The result's `attachment_references` identify exact
 report pages or sections.
 When Langfuse is enabled, coordinator turns export a nested trace. The
 coordinator exposes a browser file panel for uploaded reports.

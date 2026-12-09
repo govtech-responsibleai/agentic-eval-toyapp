@@ -55,6 +55,8 @@ from agentic_eval_toyapp.diagnostics import (
 from agentic_eval_toyapp.embeddings import SentenceTransformerEmbeddingProvider
 from agentic_eval_toyapp.models import (
     AgentActionKind,
+    AttachmentListResponse,
+    AttachmentUploadResponse,
     CapabilityResponse,
     CheckStatus,
     ErrorResponse,
@@ -63,8 +65,6 @@ from agentic_eval_toyapp.models import (
     ReadinessCheck,
     ReadinessResponse,
     ReadinessStatus,
-    ReportListResponse,
-    ReportUploadResponse,
     SessionMessageRequest,
     SessionMessageResponse,
     SessionResponse,
@@ -571,7 +571,7 @@ async def _handle_report_store_unavailable(
 ) -> JSONResponse:
     return _public_error(
         status_code=503,
-        code="report_store_unavailable",
+        code="attachment_store_unavailable",
         message="The report store is temporarily unavailable.",
     )
 
@@ -581,7 +581,7 @@ async def _handle_report_store_busy(
 ) -> JSONResponse:
     return _public_error(
         status_code=409,
-        code="report_store_busy",
+        code="attachment_store_busy",
         message="Another request is currently updating this session's reports.",
     )
 
@@ -655,7 +655,7 @@ async def _handle_report_not_found(
 ) -> JSONResponse:
     return _public_error(
         status_code=404,
-        code="report_not_found",
+        code="attachment_not_found",
         message="The requested report was not found for this session.",
     )
 
@@ -675,7 +675,7 @@ async def _handle_report_too_large(
 ) -> JSONResponse:
     return _public_error(
         status_code=413,
-        code="report_too_large",
+        code="attachment_too_large",
         message="The uploaded report exceeds an accepted processing limit.",
     )
 
@@ -685,7 +685,7 @@ async def _handle_report_processing_error(
 ) -> JSONResponse:
     return _public_error(
         status_code=422,
-        code="report_processing_failed",
+        code="attachment_processing_failed",
         message="The uploaded report could not be processed.",
     )
 
@@ -695,7 +695,7 @@ async def _handle_report_capacity_error(
 ) -> JSONResponse:
     return _public_error(
         status_code=409,
-        code="report_capacity_reached",
+        code="attachment_capacity_reached",
         message="This session cannot retain additional reports.",
     )
 
@@ -705,7 +705,7 @@ async def _handle_report_attachment_limit(
 ) -> JSONResponse:
     return _public_error(
         status_code=422,
-        code="too_many_report_files",
+        code="too_many_attachments",
         message="The message references too many reports.",
     )
 
@@ -1107,7 +1107,7 @@ def create_app(
 
     @application.post(
         f"{API_PREFIX}/sessions/{{session_id}}/files",
-        response_model=ReportUploadResponse,
+        response_model=AttachmentUploadResponse,
         status_code=201,
         responses={
             404: {"model": ErrorResponse},
@@ -1122,7 +1122,7 @@ def create_app(
     async def upload_report(
         session_id: UUID,
         file: Annotated[UploadFile, File(description="One bounded report file")],
-    ) -> ReportUploadResponse:
+    ) -> AttachmentUploadResponse:
         """Validate and retain one report without invoking an agent turn."""
         with diagnostic_context(session_id):
             session = await access_session(session_id)
@@ -1149,11 +1149,11 @@ def create_app(
                 if isinstance(error, UnsupportedReportTypeError):
                     code = "unsupported_file_type"
                 elif isinstance(error, ReportTooLargeError):
-                    code = "report_too_large"
+                    code = "attachment_too_large"
                 elif isinstance(error, ReportCapacityError):
-                    code = "report_capacity_reached"
+                    code = "attachment_capacity_reached"
                 else:
-                    code = "report_processing_failed"
+                    code = "attachment_processing_failed"
                 log_failure(
                     event="upload",
                     agent="api",
@@ -1183,17 +1183,17 @@ def create_app(
 
     @application.get(
         f"{API_PREFIX}/sessions/{{session_id}}/files",
-        response_model=ReportListResponse,
+        response_model=AttachmentListResponse,
         responses={
             404: {"model": ErrorResponse},
             503: {"model": ErrorResponse},
         },
         tags=["files"],
     )
-    async def list_reports(session_id: UUID) -> ReportListResponse:
+    async def list_reports(session_id: UUID) -> AttachmentListResponse:
         """List safe metadata for reports retained by this session."""
         await access_session(session_id)
-        return ReportListResponse(
+        return AttachmentListResponse(
             files=await resolved_report_store.list_for_session(session_id)
         )
 
@@ -1240,7 +1240,7 @@ def create_app(
                     event="message",
                     agent="api",
                     operation="resolve_attachments",
-                    code="too_many_report_files",
+                    code="too_many_attachments",
                     level=logging.WARNING,
                 )
                 raise ReportAttachmentLimitError
@@ -1253,7 +1253,7 @@ def create_app(
                     event="message",
                     agent="api",
                     operation="resolve_attachments",
-                    code="report_not_found",
+                    code="attachment_not_found",
                     level=logging.WARNING,
                     error=error,
                 )
