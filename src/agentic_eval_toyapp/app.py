@@ -81,6 +81,7 @@ from agentic_eval_toyapp.multi_agent_tracing import (
     NoOpCoordinatorTraceRecorder,
 )
 from agentic_eval_toyapp.orchestration_models import CoordinatorActionKind
+from agentic_eval_toyapp.policies import PolicyCorpusResponse, policy_corpus
 from agentic_eval_toyapp.providers import (
     ExtractiveGenerationProvider,
     GenerationProvider,
@@ -154,6 +155,15 @@ PACKAGE_DIRECTORY = Path(__file__).parent
 STATIC_DIRECTORY = PACKAGE_DIRECTORY / "static"
 TEMPLATE_DIRECTORY = PACKAGE_DIRECTORY / "templates"
 TEMPLATES = Jinja2Templates(directory=str(TEMPLATE_DIRECTORY))
+_PAGE_SECURITY_HEADERS = {
+    "Cache-Control": "no-store",
+    "Content-Security-Policy": (
+        "default-src 'self'; script-src 'self'; style-src 'self'; "
+        "connect-src 'self'; img-src 'self'; base-uri 'none'; "
+        "frame-ancestors 'none'; form-action 'self'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+}
 BROWSER_ASSET_VERSION = hashlib.sha256(
     (STATIC_DIRECTORY / "app.js").read_bytes()
     + (STATIC_DIRECTORY / "style.css").read_bytes()
@@ -931,6 +941,9 @@ def create_app(
         resolved_settings, memory_guard, shared_ledger
     )
     demos = load_demos()
+    # The corpus is immutable, so the policy view is built once at startup. This
+    # reads only the JSON file and never builds the retriever or embeddings.
+    policies = policy_corpus(load_corpus())
 
     async def _purge_leftover_reports(session_id: UUID) -> None:
         try:
@@ -1199,15 +1212,7 @@ def create_app(
                 ],
                 "langfuse_project_url": resolved_settings.langfuse_project_url or "",
             },
-            headers={
-                "Cache-Control": "no-store",
-                "Content-Security-Policy": (
-                    "default-src 'self'; script-src 'self'; style-src 'self'; "
-                    "connect-src 'self'; img-src 'self'; base-uri 'none'; "
-                    "frame-ancestors 'none'; form-action 'self'"
-                ),
-                "X-Content-Type-Options": "nosniff",
-            },
+            headers=_PAGE_SECURITY_HEADERS,
         )
 
     @application.get("/", response_class=HTMLResponse, include_in_schema=False)
@@ -1224,6 +1229,29 @@ def create_app(
         """Render the browser client for a UUID selected by the URL path."""
         del session_id
         return render_browser_client(request)
+
+    @application.get("/policies", response_class=HTMLResponse, include_in_schema=False)
+    def policies_page(request: Request) -> Response:
+        """Render the read-only policy corpus without loading the agent."""
+        return TEMPLATES.TemplateResponse(
+            request=request,
+            name="policies.html",
+            context={
+                "app_name": resolved_settings.app_name,
+                "browser_asset_version": BROWSER_ASSET_VERSION,
+                "policies": policies,
+            },
+            headers=_PAGE_SECURITY_HEADERS,
+        )
+
+    @application.get(
+        "/api/v1/policies",
+        response_model=PolicyCorpusResponse,
+        tags=["policies"],
+    )
+    def list_policies() -> PolicyCorpusResponse:
+        """Return the policy corpus grouped by document."""
+        return policies
 
     @application.get("/health", response_model=HealthResponse, tags=["service"])
     def health() -> HealthResponse:

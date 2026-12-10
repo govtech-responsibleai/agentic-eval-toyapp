@@ -518,6 +518,10 @@ function renderSources(retrievedChunks, searchCount) {
   return sourceIds;
 }
 
+function policyHref(chunkId) {
+  return `/policies#${chunkId.replace("#", "-")}`;
+}
+
 function renderCitations(values, sourceIds) {
   citations.replaceChildren();
   if (values.length === 0) {
@@ -545,8 +549,14 @@ function renderCitations(values, sourceIds) {
         scrollToElement(source);
       });
       item.append(button);
+      const link = createTextElement("a", "Open policy", "citation-link");
+      link.href = policyHref(value);
+      link.setAttribute("aria-label", `Open ${value} on the Policies page`);
+      item.append(link);
     } else {
-      item.append(createTextElement("span", value, "muted-item"));
+      const link = createTextElement("a", value, "citation-link");
+      link.href = policyHref(value);
+      item.append(link);
     }
     citations.append(item);
   }

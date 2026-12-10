@@ -111,6 +111,8 @@ the user from submitting additional turns.
 |---|---|
 | `GET /` | Serve the browser chat. |
 | `GET /session/{session_id}` | Serve the browser chat shell for a UUID session URL. |
+| `GET /policies` | Serve a read-only page listing every policy passage under its anchor. |
+| `GET /api/v1/policies` | Return the policy corpus version and its documents with their passages, in corpus order. |
 | `GET /health` | Report process liveness and application version. |
 | `GET /ready` | Report initialised chat dependencies. |
 | `GET /api/v1/capabilities` | Advertise the available target features and actions. |

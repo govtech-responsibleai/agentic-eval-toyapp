@@ -442,6 +442,7 @@ def test_openapi_contains_only_the_intended_application_routes() -> None:
         "/health",
         "/ready",
         "/api/v1/capabilities",
+        "/api/v1/policies",
         "/api/v1/sessions",
         "/api/v1/sessions/{session_id}",
         "/api/v1/sessions/{session_id}/export",

@@ -445,3 +445,10 @@ def test_javascript_builds_the_langfuse_session_link_safely() -> None:
     assert "/sessions/${encodeURIComponent(sessionId)}" in js
     assert "langfuseButton.hidden = langfuseSessionUrl() === null" in js
     assert 'window.open(url, "_blank", "noopener,noreferrer")' in js
+
+
+def test_header_links_to_policies() -> None:
+    """The chat page header links to the read-only Policies page."""
+    response: Response = _build_client().get("/")
+
+    assert '<a class="header-link" href="/policies">' in response.text
