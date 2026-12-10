@@ -121,9 +121,6 @@ text.
 | `TOYAPP_UPLOAD_MAX_EXTRACTED_CHARACTERS` | `100000` | 1 to 1000000 | `413 attachment_too_large` |
 | `TOYAPP_UPLOAD_MAX_FILES_PER_SESSION` | `10` | 1 to 100 | `409 attachment_capacity_reached` |
 
-The older name `TOYAPP_UPLOAD_MAX_REPORTS_PER_SESSION` is still accepted, so
-existing `.env` files keep working. If both names are set, the new name wins.
-
 Deleting a file frees its place in the per-session count. Demo sessions are
 read-only and refuse uploads with `409 session_read_only`. See
 [API](api.md#upload-errors) for every upload error code.

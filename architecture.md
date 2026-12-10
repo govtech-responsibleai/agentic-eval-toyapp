@@ -121,9 +121,9 @@ session/message routes, and stores private labels outside Langfuse.
 
 The API, not an agent, resolves the message's `file_ids` against its owning
 session. Uploading or listing a file does not expose its contents to an agent.
-The browser retains an explicit selection of up to
-`TOYAPP_UPLOAD_MAX_FILES_PER_MESSAGE` files across messages; each Send includes
-those IDs again. Deselecting a file sends none of its content. Conversation
+The browser retains an explicit selection of one file across messages, which
+is the fixed limit of one file per message (`MAX_ATTACHMENTS_PER_MESSAGE`);
+each Send includes that ID again. Deselecting a file sends none of its content. Conversation
 history retains prior public text, not the files' full contents or attachment
 IDs. `inspect_content` is a public review execution step; it is not a
 model-selected tool call. The reviewer's model then selects `search`,
@@ -744,9 +744,9 @@ evidence from the attachment. The controller checks citations as policy RAG
 does. It flags a rule that was not retrieved and a rule judged twice. It also
 removes evidence whose file, locator or excerpt does not match the attachment,
 and records each problem as a non-blocking validation finding. The model's
-prose and rule outcomes remain unchanged for evaluation. Review results leave
-`attachment_references` empty, because the evidence sits inside each rule
-result. The specialist returns public `inspect_content`, `search`, `answer`,
+prose and rule outcomes remain unchanged for evaluation. The result has no
+separate list of attachment references, because review evidence lives only in
+`rule_results[].evidence`. The specialist returns public `inspect_content`, `search`, `answer`,
 or `clarify` steps under the `mc_review` or `expense_review` agent, and the
 coordinator adds `return_response`.
 

@@ -64,7 +64,6 @@ _SETTING_ENV_VARS = (
     "TOYAPP_UPLOAD_MAX_PDF_PAGES",
     "TOYAPP_UPLOAD_MAX_EXTRACTED_CHARACTERS",
     "TOYAPP_UPLOAD_MAX_FILES_PER_SESSION",
-    "TOYAPP_UPLOAD_MAX_REPORTS_PER_SESSION",
     "TOYAPP_MAX_PENDING_TURNS",
     "TOYAPP_LLM_MAX_REQUESTS_PER_MINUTE",
     "TOYAPP_LLM_MAX_CONCURRENT_CALLS",
@@ -84,13 +83,22 @@ def test_default_app_name_is_hr_assistant() -> None:
     assert AppSettings().app_name == "Northstar HR Assistant"
 
 
-def test_old_reports_env_name_is_still_accepted(
+def test_files_per_session_is_read_from_its_env_name(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Existing .env files that use the old setting name keep working."""
-    monkeypatch.setenv("TOYAPP_UPLOAD_MAX_REPORTS_PER_SESSION", "7")
+    """The per-session file limit comes from TOYAPP_UPLOAD_MAX_FILES_PER_SESSION."""
+    monkeypatch.setenv("TOYAPP_UPLOAD_MAX_FILES_PER_SESSION", "7")
 
     assert AppSettings().upload_max_files_per_session == 7
+
+
+def test_removed_reports_env_name_is_ignored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The old report-based name no longer changes the limit."""
+    monkeypatch.setenv("TOYAPP_UPLOAD_MAX_REPORTS_PER_SESSION", "7")
+
+    assert AppSettings().upload_max_files_per_session == 10
 
 
 def test_settings_defaults_select_the_live_runtime_without_storing_credentials() -> (

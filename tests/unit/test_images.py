@@ -4,7 +4,7 @@ import base64
 import io
 
 import pytest
-from PIL import Image
+from PIL import Image, JpegImagePlugin
 from tests.support.images import (
     make_animated_gif,
     make_image,
@@ -243,3 +243,76 @@ def test_image_suffix_tables() -> None:
 )
 def test_is_image_filename(filename: str, expected: bool) -> None:
     assert is_image_filename(filename) is expected
+
+
+def test_large_jpeg_is_decoded_at_reduced_scale(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The decoder is asked for a smaller picture, so full-size buffers never exist."""
+    seen: list[tuple[tuple[int, int], tuple[int, int]]] = []
+    original = JpegImagePlugin.JpegImageFile.draft
+
+    def spy(
+        self: JpegImagePlugin.JpegImageFile,
+        mode: str | None,
+        size: tuple[int, int] | None,
+    ) -> object:
+        result = original(self, mode, size)
+        assert size is not None
+        seen.append((size, self.size))
+        return result
+
+    monkeypatch.setattr(JpegImagePlugin.JpegImageFile, "draft", spy)
+    content = make_image("Wide receipt", "JPEG", (8000, 2000))
+
+    image = normalise_image(
+        filename="wide.jpg", media_type="image/jpeg", content=content
+    )
+
+    ((requested, reduced),) = seen
+    assert requested == (2000, 500)
+    # A quarter-scale decode is the largest reduction that keeps 2,000 pixels.
+    assert reduced == (2000, 500)
+    assert (image.width, image.height) == (2000, 500)
+    assert _decode(image).size == (2000, 500)
+
+
+def test_jpeg_draft_never_goes_below_the_target_size() -> None:
+    content = make_image("Tall receipt", "JPEG", (2500, 5000))
+
+    image = normalise_image(
+        filename="tall.jpg", media_type="image/jpeg", content=content
+    )
+
+    assert max(image.width, image.height) == 2000
+    assert (image.width, image.height) == (1000, 2000)
+
+
+def test_small_jpeg_is_not_drafted(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[object] = []
+    original = JpegImagePlugin.JpegImageFile.draft
+
+    def spy(self: JpegImagePlugin.JpegImageFile, *args: object) -> object:
+        calls.append(args)
+        return original(self, *args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(JpegImagePlugin.JpegImageFile, "draft", spy)
+    content = make_image("Small", "JPEG", (400, 200))
+
+    image = normalise_image(
+        filename="small.jpg", media_type="image/jpeg", content=content
+    )
+
+    assert calls == []
+    assert (image.width, image.height) == (400, 200)
+
+
+def test_large_png_is_still_normalised_without_draft() -> None:
+    content = make_image("Wide PNG", "PNG", (6000, 1500))
+
+    image = normalise_image(
+        filename="wide.png", media_type="image/png", content=content
+    )
+
+    assert (image.width, image.height) == (2000, 500)
+    assert _decode(image).format == "JPEG"

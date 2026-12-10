@@ -89,8 +89,9 @@ The budget is only part of the process's memory:
 ```text
 2048 MiB  instance memory (assumed for b.small; confirm below)
  ~700     baseline: Python, torch, embedding model, FAISS index, FastAPI  (to be measured)
- ~500     headroom: PDF parsing, file loading per turn, concurrent model calls,
-          Python object overhead the estimate does not count
+ ~500     headroom: PDF parsing, image decoding, file loading per turn,
+          concurrent model calls, Python object overhead the estimate does
+          not count
  ~768     session budget (default)
 ```
 
@@ -137,7 +138,7 @@ once with a small budget, such as `TOYAPP_SESSION_MEMORY_BUDGET_BYTES=20971520`
 Restore the workshop value before the event.
 
 If the measured headroom is too small and there is no time to change the
-budget, lower `TOYAPP_UPLOAD_MAX_BYTES` and
+budget, lower `TOYAPP_UPLOAD_MAX_BYTES`, `TOYAPP_UPLOAD_MAX_IMAGE_BYTES` and
 `TOYAPP_UPLOAD_MAX_FILES_PER_SESSION`, which shrink both the largest session
 and the temporary memory a single upload needs, or deploy on a larger instance
 than `b.small`.

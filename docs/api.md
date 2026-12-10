@@ -79,8 +79,8 @@ result lists one item in `rule_results` for each policy rule it checked. Each
 item has the rule's passage ID in `rule`, an `outcome` of `met`, `not_met` or
 `cannot_tell`, and, when the attachment shows it, an `evidence` excerpt with
 its file ID and page or section. A review is guidance for the employee and
-never an approval. Review results leave `attachment_references` empty, because
-the evidence sits inside each rule result. An upload without a message is not
+never an approval. The result has no separate list of attachment references.
+Review evidence lives only in `rule_results[].evidence`. An upload without a message is not
 reviewed.
 
 <a id="upload-errors"></a>

@@ -555,7 +555,7 @@ async def test_review_result_keeps_rule_results_and_steps() -> None:
     specialist_result = mc.results[0]
     assert result.rule_results == specialist_result.rule_results
     assert result.rule_results
-    assert result.attachment_references == ()
+    assert "attachment_references" not in type(result).model_fields
     assert [(step.agent, step.action) for step in result.execution_steps] == [
         (ExecutionAgent.COORDINATOR, ExecutionAction.INSPECT_INPUT),
         (ExecutionAgent.COORDINATOR, ExecutionAction.ROUTE_MC_REVIEW),

@@ -516,7 +516,6 @@ class AgentTurnResult(ApiModel):
     validation_findings: tuple[ValidationFinding, ...] = ()
     model_actions: tuple[AgentAction, ...] = ()
     execution_steps: tuple[ExecutionStep, ...] = ()
-    attachment_references: tuple[AttachmentReference, ...] = ()
     rule_results: tuple[RuleResult, ...] = ()
     termination_reason: TerminationReason
     model_calls: int = Field(ge=0)

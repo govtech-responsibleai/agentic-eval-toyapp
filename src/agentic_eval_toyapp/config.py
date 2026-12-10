@@ -146,16 +146,7 @@ class AppSettings(BaseSettings):
         ge=1,
         le=1_000_000,
     )
-    upload_max_files_per_session: int = Field(
-        default=10,
-        ge=1,
-        le=100,
-        validation_alias=AliasChoices(
-            "TOYAPP_UPLOAD_MAX_FILES_PER_SESSION",
-            "TOYAPP_UPLOAD_MAX_REPORTS_PER_SESSION",
-            "upload_max_files_per_session",
-        ),
-    )
+    upload_max_files_per_session: int = Field(default=10, ge=1, le=100)
     report_load_concurrency: int = Field(default=4, ge=1)
     max_pending_turns: int = Field(default=128, ge=1)
     llm_max_requests_per_minute: int = Field(default=180, ge=1)

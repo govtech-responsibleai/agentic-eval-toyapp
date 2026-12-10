@@ -546,7 +546,7 @@ def test_agent_result_requires_contiguous_execution_step_sequence() -> None:
     )
 
     assert result.execution_steps == (step,)
-    assert result.attachment_references == ()
+    assert "attachment_references" not in AgentTurnResult.model_fields
     with pytest.raises(ValidationError, match="contiguous"):
         AgentTurnResult(
             status=AgentTurnStatus.ANSWERED,

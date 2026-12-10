@@ -863,7 +863,6 @@ class CoordinatorAgent:
             validation_findings=specialist_result.validation_findings,
             model_actions=specialist_result.model_actions,
             execution_steps=tuple(combined_steps),
-            attachment_references=specialist_result.attachment_references,
             rule_results=specialist_result.rule_results,
             termination_reason=specialist_result.termination_reason,
             model_calls=model_calls + specialist_result.model_calls,

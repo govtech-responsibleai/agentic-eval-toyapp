@@ -138,6 +138,7 @@ def normalise_image(
         # again from a fresh handle on the same bytes.
         with Image.open(io.BytesIO(content), formats=allowed_formats) as image:
             image.seek(0)  # An animated GIF contributes only its first frame.
+            _request_reduced_jpeg_decode(image, max_edge)
             image.load()
             rgb = _flatten_to_rgb(ImageOps.exif_transpose(image))
     except (UnsupportedReportTypeError, ReportTooLargeError):
@@ -159,6 +160,26 @@ def normalise_image(
         width=rgb.width,
         height=rgb.height,
     )
+
+
+def _request_reduced_jpeg_decode(image: Image.Image, max_edge: int) -> None:
+    """Ask the JPEG decoder for a smaller picture before any pixels are decoded.
+
+    A 40-megapixel photo needs hundreds of megabytes at full size, and the
+    result is shrunk to `max_edge` anyway. The decoder can scale by a half, a
+    quarter or an eighth while it reads, and it never goes below the requested
+    size, so the thumbnail step afterwards still has enough pixels to work
+    from. The request keeps the image's aspect ratio, because asking for a
+    square would stop a long, narrow photo from being reduced at all.
+    """
+    if image.format != "JPEG":
+        return
+    width, height = image.size
+    longest = max(width, height)
+    if longest <= max_edge:
+        return
+    scale = max_edge / longest
+    image.draft("RGB", (max(1, round(width * scale)), max(1, round(height * scale))))
 
 
 def _verify(content: bytes, allowed_formats: tuple[str, ...]) -> None:

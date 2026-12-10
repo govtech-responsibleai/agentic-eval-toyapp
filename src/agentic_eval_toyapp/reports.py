@@ -443,7 +443,7 @@ class InMemoryReportStore:
     def readiness_detail(self) -> str:
         """Describe the process-local store without exposing internal state."""
         return (
-            f"retains up to {self.max_reports_per_session} complete reports per session"
+            f"retains up to {self.max_reports_per_session} complete files per session"
         )
 
     async def open(self) -> None:

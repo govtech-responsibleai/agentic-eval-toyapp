@@ -29,6 +29,7 @@ from agentic_eval_toyapp.coordinator import (
     load_coordinator_prompt,
 )
 from agentic_eval_toyapp.demo import load_demos
+from agentic_eval_toyapp.diagnostics import CompletionDiagnostics
 from agentic_eval_toyapp.images import NormalisedImage
 from agentic_eval_toyapp.models import (
     AgentAction,
@@ -51,6 +52,7 @@ from agentic_eval_toyapp.orchestration_models import (
 from agentic_eval_toyapp.providers import (
     ExtractiveGenerationProvider,
     GenerationProviderError,
+    InvalidGenerationActionError,
     ScriptedGenerationProvider,
 )
 from agentic_eval_toyapp.reports import ReportProcessor, StoredReport
@@ -250,7 +252,6 @@ def test_session_message_and_snapshot_flow_uses_the_rag_agent() -> None:
         "validation_findings",
         "model_actions",
         "execution_steps",
-        "attachment_references",
         "rule_results",
         "termination_reason",
         "model_calls",
@@ -259,7 +260,7 @@ def test_session_message_and_snapshot_flow_uses_the_rag_agent() -> None:
     assert "18 days" in payload["result"]["message"]
     assert retriever.queries == ["How much annual leave do employees receive?"]
     assert payload["result"]["execution_steps"] == []
-    assert payload["result"]["attachment_references"] == []
+    assert "attachment_references" not in payload["result"]
 
     snapshot: Response = client.get(f"/api/v1/sessions/{session_id}")
     assert snapshot.status_code == 200
@@ -1733,6 +1734,94 @@ def test_transcription_trace_uses_the_upload_session() -> None:
     ]
 
 
+class _OverwritingTranscriptionRecorder:
+    """Behave like the Langfuse recorder, which marks any escaping error."""
+
+    def __init__(self) -> None:
+        self.statuses: list[str] = []
+
+    @contextmanager
+    def start(
+        self, session_id: UUID, filename: str
+    ) -> Generator[_RecordingTranscriptionTrace]:
+        del session_id, filename
+        try:
+            yield _RecordingTranscriptionTrace(self.statuses)
+        except Exception:
+            self.statuses.append("unhandled_transcription_error")
+            raise
+
+
+def test_failed_transcription_keeps_its_own_trace_status() -> None:
+    """The trace of a failed transcription must not end as an unhandled error."""
+    recorder = _OverwritingTranscriptionRecorder()
+    application = create_app(
+        AppSettings(langfuse_enabled=False),
+        session_store=InMemorySessionStore(),
+        agent=_CountingAgent(),
+        transcriber=ScriptedImageTranscriber([GenerationProviderError("down")]),
+        transcription_trace_recorder=recorder,
+    )
+    client = cast(Client, TestClient(application))
+    session_id = client.post("/api/v1/sessions").json()["session_id"]
+
+    response = _upload_image(client, session_id)
+
+    assert response.status_code == 503
+    assert recorder.statuses == ["fail:transcription_unavailable"]
+
+
+def test_full_session_refuses_an_image_without_a_model_call() -> None:
+    """A session at its file limit returns 409 before spending a transcription."""
+    transcriber = ScriptedImageTranscriber(
+        [Transcription(legible=True, text="First receipt")]
+    )
+    application = create_app(
+        AppSettings(upload_max_files_per_session=1, langfuse_enabled=False),
+        session_store=InMemorySessionStore(),
+        agent=_CountingAgent(),
+        transcriber=transcriber,
+    )
+    client = cast(Client, TestClient(application))
+    session_id = client.post("/api/v1/sessions").json()["session_id"]
+    assert _upload_image(client, session_id, filename="a.png").status_code == 201
+    assert transcriber.filenames == ("a.png",)
+
+    response = _upload_image(client, session_id, filename="b.png")
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "attachment_capacity_reached"
+    assert transcriber.filenames == ("a.png",)
+
+
+@pytest.mark.parametrize(
+    ("finish_reason", "expects_too_much_text"), [("length", True), ("stop", False)]
+)
+def test_truncated_transcription_says_the_image_may_hold_too_much_text(
+    finish_reason: str, expects_too_much_text: bool
+) -> None:
+    """A reply cut off at the token limit would fail again, so retrying is not advised."""
+    transcriber = ScriptedImageTranscriber(
+        [
+            InvalidGenerationActionError(
+                "invalid transcription",
+                code="invalid_schema",
+                completion=CompletionDiagnostics(finish_reason=finish_reason),
+            )
+        ]
+    )
+    client = _image_client(transcriber)
+    session_id = client.post("/api/v1/sessions").json()["session_id"]
+
+    response = _upload_image(client, session_id)
+
+    assert response.status_code == 503
+    assert response.json()["code"] == "transcription_unavailable"
+    message = response.json()["message"]
+    assert ("too much text" in message) is expects_too_much_text
+    assert ("Retry the upload" in message) is not expects_too_much_text
+
+
 def test_scanned_pdf_suggests_a_photo_or_screenshot() -> None:
     """A PDF with no extractable text points the user to the image upload path."""
     writer = PdfWriter()
@@ -1800,7 +1889,7 @@ class _BlockingImageProcessor(ReportProcessor):
 
 
 @pytest.mark.anyio
-async def test_at_most_two_images_are_decoded_at_once() -> None:
+async def test_only_one_image_is_decoded_at_a_time() -> None:
     """A burst of image uploads queues for the decode limiter instead of piling up."""
     uploads = 5
     processor = _BlockingImageProcessor()
@@ -1828,16 +1917,16 @@ async def test_at_most_two_images_are_decoded_at_once() -> None:
             for n in range(uploads)
         ]
         for _ in range(500):
-            if processor.in_flight == 2:
+            if processor.in_flight == 1:
                 break
             await asyncio.sleep(0.01)
         # Give any decode that the limiter failed to hold back time to start.
         await asyncio.sleep(0.2)
-        assert processor.in_flight == 2
-        assert processor.started == 2
+        assert processor.in_flight == 1
+        assert processor.started == 1
 
         processor.gate.set()
         responses = await asyncio.wait_for(asyncio.gather(*pending), 10.0)
 
     assert [response.status_code for response in responses] == [201] * uploads
-    assert processor.peak == 2
+    assert processor.peak == 1

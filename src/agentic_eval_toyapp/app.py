@@ -173,12 +173,15 @@ _PAGE_SECURITY_HEADERS = {
 }
 BROWSER_ASSET_VERSION = hashlib.sha256(
     (STATIC_DIRECTORY / "app.js").read_bytes()
+    + (STATIC_DIRECTORY / "policies.js").read_bytes()
     + (STATIC_DIRECTORY / "style.css").read_bytes()
 ).hexdigest()[:12]
 LOGGER = logging.getLogger("uvicorn.error")
 # Decoding a photo near the pixel cap can briefly take hundreds of megabytes,
-# so only this many images are decoded at once in one process.
-IMAGE_DECODE_CONCURRENCY = 2
+# even with the JPEG draft mode, and a PNG is always decoded at full size. The
+# process has about 500 MiB of headroom on the workshop instance, so images are
+# decoded one at a time.
+IMAGE_DECODE_CONCURRENCY = 1
 
 
 _T = TypeVar("_T")
@@ -190,6 +193,20 @@ class AgentInitialisationError(RuntimeError):
 
 class TranscriptionUnavailableError(RuntimeError):
     """Raised when an uploaded image cannot be transcribed right now."""
+
+    def __init__(self, *, truncated: bool = False) -> None:
+        super().__init__("image transcription unavailable")
+        # Set when the model ran out of output tokens, where a retry fails again.
+        self.truncated = truncated
+
+
+def _was_truncated(error: GenerationProviderError | None) -> bool:
+    """Return whether the model's reply stopped at the output token limit."""
+    return (
+        error is not None
+        and error.completion is not None
+        and error.completion.finish_reason == "length"
+    )
 
 
 class _Lazy(Generic[_T]):
@@ -219,9 +236,9 @@ class _SharedCompletionClient:
     """Hold the one rate-limited model client that every live call shares.
 
     The agent and the image transcriber both take their client from here, so
-    the process has one pacing clock and one concurrency limit, as decision
-    record 0002 requires. Nothing is built until a live caller asks, which keeps
-    deterministic mode free of any OpenAI client.
+    the process has one pacing clock and one concurrency limit, as
+    docs/rate-limits.md describes. Nothing is built until a live caller asks,
+    which keeps deterministic mode free of any OpenAI client.
     """
 
     def __init__(self, settings: AppSettings) -> None:
@@ -855,9 +872,8 @@ async def _handle_request_validation_error(
 ) -> JSONResponse:
     # The schema caps file_ids at the per-message limit, so a message with too
     # many files fails here before the handler's own limit check. It gets the
-    # same error code either way.
-    # A body with too many file_ids is reported as too_many_attachments even
-    # when it has other errors, because the file limit is the clearer problem.
+    # same error code either way, even when the body has other errors, because
+    # the file limit is the clearer problem.
     if isinstance(error, RequestValidationError) and any(
         item.get("type") == "too_long"
         and tuple(item.get("loc", ())) == ("body", "file_ids")
@@ -957,12 +973,20 @@ async def _handle_attachment_unreadable(
 
 
 async def _handle_transcription_unavailable(
-    _request: Request, _error: Exception
+    _request: Request, error: Exception
 ) -> JSONResponse:
+    # A reply cut off at the token limit fails the same way on every retry,
+    # because transcription runs at temperature zero, so the message points at
+    # the image instead.
+    if isinstance(error, TranscriptionUnavailableError) and error.truncated:
+        message = (
+            "The image may hold too much text to transcribe. "
+            "Upload a smaller part of the document."
+        )
+    else:
+        message = "The image could not be transcribed right now. Retry the upload."
     return _public_error(
-        status_code=503,
-        code="transcription_unavailable",
-        message="The image could not be transcribed right now. Retry the upload.",
+        status_code=503, code="transcription_unavailable", message=message
     )
 
 
@@ -1125,16 +1149,24 @@ def create_app(
             )
             raise ServerBusyError
         try:
+            failure: GenerationProviderError | None = None
             with recorder.start(session_id, filename) as trace:
                 try:
                     transcription = await resolved_transcriber.transcribe(
                         image, filename=filename
                     )
-                except GenerationProviderError:
+                except GenerationProviderError as error:
+                    # The error is raised after the trace closes. Raising it
+                    # inside would make the recorder replace this status with
+                    # its own unhandled-error status.
                     trace.fail("transcription_unavailable")
-                    raise TranscriptionUnavailableError from None
-                trace.complete(transcription)
-                return transcription
+                    failure = error
+                else:
+                    trace.complete(transcription)
+                    return transcription
+            raise TranscriptionUnavailableError(
+                truncated=_was_truncated(failure)
+            ) from None
         finally:
             admission.release()
 
@@ -1157,6 +1189,11 @@ def create_app(
         finally:
             await file.close()
         display_name = sanitise_filename(filename)
+        # A full session would refuse the file after transcription, so the
+        # check comes first to avoid spending a model call on it.
+        stored = await resolved_report_store.list_for_session(session_id)
+        if len(stored) >= resolved_report_store.max_reports_per_session:
+            raise ReportCapacityError("session report capacity reached")
         transcription = await transcribe_image(session_id, display_name, image)
         return processed_from_transcription(
             filename=display_name,

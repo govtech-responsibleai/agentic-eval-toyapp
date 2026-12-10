@@ -117,7 +117,7 @@ def test_ready_reports_session_and_agent_dependencies() -> None:
             {
                 "name": "report_store",
                 "status": "pass",
-                "detail": "retains up to 10 complete reports per session",
+                "detail": "retains up to 10 complete files per session",
             },
             {
                 "name": "langfuse_tracing",
