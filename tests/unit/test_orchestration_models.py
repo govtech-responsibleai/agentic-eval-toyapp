@@ -56,22 +56,24 @@ def test_coordinator_action_union_rejects_unknown_and_malformed_actions(
             {
                 "kind": kind,
                 "task": "Check",
-                "file_ids": [str(uuid4()) for _ in range(11)],
+                "file_ids": [str(uuid4()) for _ in range(2)],
             }
         )
 
 
 @pytest.mark.parametrize("action_type", _REVIEW_ACTIONS)
-def test_review_routes_accept_up_to_ten_unique_files(
+def test_review_route_takes_exactly_one_file(
     action_type: type[CoordinatorRouteMcReviewAction]
     | type[CoordinatorRouteExpenseReviewAction],
 ) -> None:
-    """An attachment may enter one review handoff at most once."""
-    file_ids = tuple(uuid4() for _ in range(10))
+    """A review is about a single attachment."""
+    file_id = uuid4()
 
-    assert action_type(task="Check", file_ids=file_ids).file_ids == file_ids
-    with pytest.raises(ValidationError, match="unique"):
-        action_type(task="Check", file_ids=(file_ids[0], file_ids[0]))
+    assert action_type(task="Check", file_ids=(file_id,)).file_ids == (file_id,)
+    with pytest.raises(ValidationError):
+        action_type(task="Check", file_ids=(file_id, uuid4()))
+    with pytest.raises(ValidationError):
+        action_type(task="Check", file_ids=())
 
 
 def test_coordinator_request_requires_unique_available_actions() -> None:

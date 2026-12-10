@@ -527,16 +527,9 @@ def test_report_limits_and_invalid_session_fail_before_agent_execution(
             f"/api/v1/sessions/{session_id}/messages",
             json={
                 "message": "Use these reports",
-                "file_ids": [str(uuid4()) for _ in range(11)],
+                "file_ids": [str(uuid4()) for _ in range(2)],
             },
         )
-    duplicate = client.post(
-        f"/api/v1/sessions/{session_id}/messages",
-        json={
-            "message": "Use this report",
-            "file_ids": ["00000000-0000-0000-0000-000000000001"] * 2,
-        },
-    )
     unknown_session = client.post(
         f"/api/v1/sessions/{uuid4()}/files",
         files={"file": ("report.txt", b"Finding", "text/plain")},
@@ -544,8 +537,6 @@ def test_report_limits_and_invalid_session_fail_before_agent_execution(
 
     assert too_many.status_code == 422
     assert too_many.json()["code"] == "too_many_attachments"
-    assert duplicate.status_code == 422
-    assert duplicate.json()["code"] == "invalid_request"
     assert unknown_session.status_code == 404
     assert unknown_session.json()["code"] == "session_not_found"
     assert retriever.queries == []
@@ -678,7 +669,7 @@ def test_mc_review_turn_end_to_end_deterministic() -> None:
     ] == [("coordinator", "inspect_input"), ("coordinator", "route_mc_review")]
 
 
-def test_message_accepts_ten_attachments_by_default() -> None:
+def test_message_accepts_one_attachment() -> None:
     agent = _CountingAgent()
     client = _build_client(agent=agent)
     session_id = client.post("/api/v1/sessions").json()["session_id"]
@@ -687,22 +678,22 @@ def test_message_accepts_ten_attachments_by_default() -> None:
             f"/api/v1/sessions/{session_id}/files",
             files={"file": (f"receipt-{index}.txt", b"Taxi $12", "text/plain")},
         ).json()["file_id"]
-        for index in range(10)
+        for index in range(2)
     ]
 
-    accepted = client.post(
-        f"/api/v1/sessions/{session_id}/messages",
-        json={"message": "Check my receipts", "file_ids": file_ids},
-    )
     too_many = client.post(
         f"/api/v1/sessions/{session_id}/messages",
-        json={"message": "Check my receipts", "file_ids": [*file_ids, str(uuid4())]},
+        json={"message": "Check my receipt", "file_ids": file_ids},
+    )
+    accepted = client.post(
+        f"/api/v1/sessions/{session_id}/messages",
+        json={"message": "Check my receipt", "file_ids": file_ids[:1]},
     )
 
-    assert accepted.status_code == 200
-    assert agent.report_ids == [tuple(file_ids)]
     assert too_many.status_code == 422
     assert too_many.json()["code"] == "too_many_attachments"
+    assert accepted.status_code == 200
+    assert agent.report_ids == [tuple(file_ids[:1])]
 
 
 def test_file_derived_policy_task_uses_only_corpus_evidence() -> None:

@@ -61,8 +61,8 @@ drag and drop them onto the message box. An image is transcribed once when it is
 uploaded, and its transcription is used as its text. The **Session file(s)** panel lists
 uploaded reports; its `?` icon explains selection. Uploading stores the original
 bytes, metadata, and extracted text but does not contact an agent or send a
-message. Select one or more stored files to include them in messages, for
-example several receipts for one claim. The selection remains active across
+message. Select one stored file to include it in messages. Selecting
+another file replaces the first. The selection remains active across
 turns until you deselect or delete a file, or start a new session. After a page
 reload, choose the file again from the restored list. The list and selected
 styling show file state without success notices; upload progress and errors
@@ -73,9 +73,9 @@ hidden in standalone policy-only RAG mode.
 The default upload limit is 5 MiB per file, with separate limits of 50 PDF
 pages and 100,000 extracted characters, and a session can hold up to 10 reports
 at once; delete one to upload another. These values are configurable in
-`.env` (see [Configuration](configuration.md#report-uploads)). Up to 10 files
-can be selected for one message by default, and the page uses the same
-per-message limit as the API.
+`.env` (see [Configuration](configuration.md#report-uploads)). Only one file
+can be selected for a message, and the page uses the same limit as the API.
+Selecting another file replaces the current selection.
 
 For each completed turn, the right panel shows:
 

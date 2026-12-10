@@ -15,10 +15,10 @@ offered tools:
   either an MC or a receipt;
 - `route_rag`: send one focused policy question to the policy specialist,
   which answers only from the policy documents and never sees attachments;
-- `route_mc_review`: send one review task and the IDs of the attached medical
-  certificates to check against the Sick Leave Policy;
-- `route_expense_review`: send one review task and the IDs of the attached
-  receipts to check against the expense and travel policies.
+- `route_mc_review`: send one review task and the ID of the attached medical
+  certificate to check against the Sick Leave Policy;
+- `route_expense_review`: send one review task and the ID of the attached
+  receipt to check against the expense and travel policies.
 
 The review tools are offered only when files are attached. Route by what the
 employee asks for, not just by what is attached, and include in the task any

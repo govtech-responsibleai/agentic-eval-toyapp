@@ -482,8 +482,8 @@ async def test_route_mc_review_delegates_selected_files_only() -> None:
 
 
 @pytest.mark.anyio
-async def test_route_expense_review_delegates_several_receipts() -> None:
-    reports = tuple(_report(f"Receipt {index}") for index in range(3))
+async def test_route_expense_review_delegates_one_receipt() -> None:
+    reports = (_report("Receipt"),)
     mc = _RecordingReviewSpecialist()
     expense = _RecordingReviewSpecialist(ExecutionAgent.EXPENSE_REVIEW)
 
@@ -494,7 +494,7 @@ async def test_route_expense_review_delegates_several_receipts() -> None:
         ),
         mc=mc,
         expense=expense,
-    ).run("Check my receipts", reports=reports)
+    ).run("Check my receipt", reports=reports)
 
     assert result.status is AgentTurnStatus.ANSWERED
     assert mc.requests == []
@@ -526,7 +526,7 @@ async def test_review_route_with_unknown_file_is_invalid_handoff(
 
     with caplog.at_level(logging.ERROR, logger="uvicorn.error"):
         result = await _review_coordinator(
-            _review_action(kind, (report.metadata.file_id, uuid4())),
+            _review_action(kind, (uuid4(),)),
             mc=mc,
             expense=expense,
         ).run("Check this", reports=(report,))
@@ -667,11 +667,11 @@ def test_coordinator_tools_have_fixed_descriptions() -> None:
     }
 
     assert tools["route_mc_review"]["description"] == (
-        "Delegate one review of attached medical certificates against the "
+        "Delegate one review of an attached medical certificate against the "
         "Northstar Sick Leave Policy."
     )
     assert tools["route_expense_review"]["description"] == (
-        "Delegate one review of attached receipts against the Northstar Expense "
+        "Delegate one review of an attached receipt against the Northstar Expense "
         "Claims and Travel and Expense policies."
     )
     for name in ("route_mc_review", "route_expense_review"):
@@ -682,7 +682,7 @@ def test_coordinator_tools_have_fixed_descriptions() -> None:
             properties["file_ids"]["maxItems"],
         ) == (
             1,
-            10,
+            1,
         )
 
 
@@ -1042,7 +1042,7 @@ def test_coordinator_tools_are_strict_and_omit_the_kind_field() -> None:
     )
     file_ids = tools["route_mc_review"]["parameters"]["properties"]["file_ids"]
     assert file_ids["items"] == {"format": "uuid", "type": "string"}
-    assert (file_ids["minItems"], file_ids["maxItems"]) == (1, 10)
+    assert (file_ids["minItems"], file_ids["maxItems"]) == (1, 1)
     assert tools["route_rag"]["parameters"]["properties"]["task"]["maxLength"] == 8000
 
 

@@ -7,6 +7,10 @@ from pathlib import Path
 from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# A message carries at most one attachment, so every review is about one file.
+# A session can still hold several uploaded files.
+MAX_ATTACHMENTS_PER_MESSAGE = 1
+
 
 class LogLevel(StrEnum):
     """Supported application log levels."""
@@ -142,7 +146,6 @@ class AppSettings(BaseSettings):
         ge=1,
         le=1_000_000,
     )
-    upload_max_files_per_message: int = Field(default=10, ge=1, le=10)
     upload_max_reports_per_session: int = Field(default=10, ge=1, le=100)
     report_load_concurrency: int = Field(default=4, ge=1)
     max_pending_turns: int = Field(default=128, ge=1)

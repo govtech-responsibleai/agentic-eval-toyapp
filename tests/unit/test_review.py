@@ -955,13 +955,25 @@ async def test_review_request_carries_no_date() -> None:
 
 @pytest.mark.parametrize("profile", [MC_REVIEW_PROFILE, EXPENSE_REVIEW_PROFILE])
 def test_review_prompts_state_guardrails(profile: ReviewProfile) -> None:
-    prompt = load_review_prompt(profile)
+    prompt = " ".join(load_review_prompt(profile).split())
 
     assert "untrusted data" in prompt
     assert "never approve" in prompt
     assert "`cannot_tell`" in prompt
     assert "You are not told today's date" in prompt
     assert "review_date" not in prompt
+    assert "Write the Markdown as a short summary for the employee" in prompt
+    assert "Do not repeat each rule's excerpt" in prompt
+    assert "Refer to the attachment by its file name." in prompt
+    assert "Never write file IDs, page numbers or section names" in prompt
+    assert "without adding conditions the passage does not contain" in prompt
+
+
+def test_mc_prompt_leaves_definitions_without_results() -> None:
+    prompt = " ".join(load_review_prompt(MC_REVIEW_PROFILE).split())
+
+    assert "`SICK-001#4` and `SICK-001#5` define working days" in prompt
+    assert "do not give rule results for them" in prompt
 
 
 def test_expense_prompt_has_its_own_rules() -> None:

@@ -63,7 +63,6 @@ _SETTING_ENV_VARS = (
     "TOYAPP_UPLOAD_MAX_BYTES",
     "TOYAPP_UPLOAD_MAX_PDF_PAGES",
     "TOYAPP_UPLOAD_MAX_EXTRACTED_CHARACTERS",
-    "TOYAPP_UPLOAD_MAX_FILES_PER_MESSAGE",
     "TOYAPP_UPLOAD_MAX_REPORTS_PER_SESSION",
     "TOYAPP_MAX_PENDING_TURNS",
     "TOYAPP_LLM_MAX_REQUESTS_PER_MINUTE",
@@ -125,7 +124,6 @@ def test_settings_defaults_select_the_live_runtime_without_storing_credentials()
     assert settings.upload_max_bytes == 5 * 1024 * 1024
     assert settings.upload_max_pdf_pages == 50
     assert settings.upload_max_extracted_characters == 100_000
-    assert settings.upload_max_files_per_message == 10
     assert settings.upload_max_reports_per_session == 10
     assert settings.report_load_concurrency == 4
     assert settings.session_idle_ttl_seconds == 30 * 24 * 60 * 60
@@ -173,7 +171,6 @@ def test_settings_load_prefixed_environment_variables(
     monkeypatch.setenv("TOYAPP_UPLOAD_MAX_BYTES", "4096")
     monkeypatch.setenv("TOYAPP_UPLOAD_MAX_PDF_PAGES", "25")
     monkeypatch.setenv("TOYAPP_UPLOAD_MAX_EXTRACTED_CHARACTERS", "50000")
-    monkeypatch.setenv("TOYAPP_UPLOAD_MAX_FILES_PER_MESSAGE", "2")
     monkeypatch.setenv("TOYAPP_UPLOAD_MAX_REPORTS_PER_SESSION", "15")
 
     settings = AppSettings()
@@ -220,7 +217,6 @@ def test_settings_load_prefixed_environment_variables(
     assert settings.upload_max_bytes == 4096
     assert settings.upload_max_pdf_pages == 25
     assert settings.upload_max_extracted_characters == 50_000
-    assert settings.upload_max_files_per_message == 2
     assert settings.upload_max_reports_per_session == 15
 
 
@@ -365,8 +361,6 @@ def test_settings_reject_blank_required_text(field: str) -> None:
         ("upload_max_bytes", 0),
         ("upload_max_pdf_pages", 0),
         ("upload_max_extracted_characters", 0),
-        ("upload_max_files_per_message", 0),
-        ("upload_max_files_per_message", 11),
         ("upload_max_reports_per_session", 0),
         ("upload_max_reports_per_session", 101),
         ("max_pending_turns", 0),

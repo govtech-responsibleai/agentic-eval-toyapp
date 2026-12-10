@@ -27,6 +27,7 @@ from agentic_eval_toyapp.backpressure import (
     TurnAdmission,
 )
 from agentic_eval_toyapp.config import (
+    MAX_ATTACHMENTS_PER_MESSAGE,
     AgentMode,
     AppSettings,
     GenerationProviderKind,
@@ -841,9 +842,9 @@ async def _handle_trace_export_error(
 async def _handle_request_validation_error(
     request: Request, error: Exception
 ) -> JSONResponse:
-    # The schema caps file_ids at the highest allowed setting, so a message with
-    # too many files fails here before the handler's own limit check. It gets
-    # the same error code either way.
+    # The schema caps file_ids at the per-message limit, so a message with too
+    # many files fails here before the handler's own limit check. It gets the
+    # same error code either way.
     # A body with too many file_ids is reported as too_many_attachments even
     # when it has other errors, because the file limit is the clearer problem.
     if isinstance(error, RequestValidationError) and any(
@@ -1283,9 +1284,7 @@ def create_app(
                     for demo in demos
                 ],
                 "langfuse_project_url": resolved_settings.langfuse_project_url or "",
-                "max_files_per_message": (
-                    resolved_settings.upload_max_files_per_message
-                ),
+                "max_files_per_message": MAX_ATTACHMENTS_PER_MESSAGE,
             },
             headers=_PAGE_SECURITY_HEADERS,
         )
@@ -1645,7 +1644,7 @@ def create_app(
             session = await access_session(session_id)
             if session.read_only:
                 raise SessionReadOnlyError
-            if len(request.file_ids) > resolved_settings.upload_max_files_per_message:
+            if len(request.file_ids) > MAX_ATTACHMENTS_PER_MESSAGE:
                 log_failure(
                     event="message",
                     agent="api",

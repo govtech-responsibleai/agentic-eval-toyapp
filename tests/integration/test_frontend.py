@@ -132,7 +132,7 @@ def test_compact_file_panel_and_composer_upload_controls() -> None:
     assert 'id="file-help-tooltip"' in file_panel
     assert "Select files and send a message to have them checked." in file_panel
     assert "Deselect a file to exclude it from your messages." in file_panel
-    assert "You can select up to 10 files for one message." in file_panel
+    assert "You can select one file for one message." in file_panel
     tooltip_section = file_panel.split('id="file-help-tooltip"', 1)[1]
     help_tooltip = tooltip_section.split("</div>", 1)[0]
     assert help_tooltip.count("<li>") == 3
@@ -249,7 +249,6 @@ def test_javascript_uses_the_versioned_api_and_safe_dom_rendering() -> None:
     )
     assert "selectedFileIds.delete(file.file_id)" in response.text
     assert "selectedFileIds.add(file.file_id)" in response.text
-    assert "selectedFileIds.size >= maxFilesPerMessage" in response.text
     assert "selected for messages." not in response.text
     assert "deleted from this session." not in response.text
     assert 'method: "DELETE"' in response.text
@@ -496,15 +495,17 @@ def test_header_links_to_policies() -> None:
 
 def test_body_exposes_max_files_per_message() -> None:
     """The browser reads the selection limit from the page, not a constant."""
-    application = create_app(
-        AppSettings(upload_max_files_per_message=4, langfuse_enabled=False),
-        agent=_FrontendAgent(),
-    )
-    html = cast(Client, TestClient(application)).get("/").text
+    body = _build_client().get("/").text.split("<body", 1)[1].split(">", 1)[0]
 
-    body = html.split("<body", 1)[1].split(">", 1)[0]
-    assert 'data-max-files-per-message="4"' in body
-    assert 'data-max-files-per-message="10"' in _build_client().get("/").text
+    assert 'data-max-files-per-message="1"' in body
+
+
+def test_selecting_a_file_replaces_the_selection() -> None:
+    script = _build_client().get("/static/app.js").text
+
+    assert "selectedFileIds.size >= maxFilesPerMessage" not in script
+    assert "You can select up to" not in script
+    assert "selectedFileIds.clear()" in script
 
 
 def test_app_js_has_no_analysis_names() -> None:
@@ -514,7 +515,7 @@ def test_app_js_has_no_analysis_names() -> None:
     assert "report_references" not in script
 
 
-def test_app_js_selects_several_files_and_renders_rule_results() -> None:
+def test_app_js_selects_one_file_and_renders_rule_results() -> None:
     script = _build_client().get("/static/app.js").text
 
     assert "const selectedFileIds = new Set()" in script

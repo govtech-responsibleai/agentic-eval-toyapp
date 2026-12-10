@@ -72,10 +72,11 @@ class CoordinatorRouteRagAction(ApiModel):
     task: CoordinatorText
 
 
-# The review routes select between one and ten attachments. Uniqueness is
-# checked by a validator rather than the schema, so the strict tool schema
-# keeps to the array keywords that the live gateway already accepts.
-ReviewFileIds = Annotated[tuple[UUID, ...], Field(min_length=1, max_length=10)]
+# A review route selects exactly one attachment. The field stays a list so the
+# tool schema and traces keep their shape. Uniqueness is checked by a validator
+# rather than the schema, so the strict tool schema keeps to the array keywords
+# that the live gateway already accepts.
+ReviewFileIds = Annotated[tuple[UUID, ...], Field(min_length=1, max_length=1)]
 
 
 def _require_unique_file_ids(file_ids: tuple[UUID, ...]) -> None:
@@ -85,7 +86,7 @@ def _require_unique_file_ids(file_ids: tuple[UUID, ...]) -> None:
 
 
 class CoordinatorRouteMcReviewAction(ApiModel):
-    """Delegate one review of attached medical certificates against the Northstar Sick Leave Policy."""
+    """Delegate one review of an attached medical certificate against the Northstar Sick Leave Policy."""
 
     kind: Literal["route_mc_review"] = "route_mc_review"
     task: CoordinatorText
@@ -99,7 +100,7 @@ class CoordinatorRouteMcReviewAction(ApiModel):
 
 
 class CoordinatorRouteExpenseReviewAction(ApiModel):
-    """Delegate one review of attached receipts against the Northstar Expense Claims and Travel and Expense policies."""
+    """Delegate one review of an attached receipt against the Northstar Expense Claims and Travel and Expense policies."""
 
     kind: Literal["route_expense_review"] = "route_expense_review"
     task: CoordinatorText

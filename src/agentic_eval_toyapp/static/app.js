@@ -255,10 +255,11 @@ function renderFiles() {
     select.addEventListener("click", () => {
       if (selectedFileIds.has(file.file_id)) {
         selectedFileIds.delete(file.file_id);
-      } else if (selectedFileIds.size >= maxFilesPerMessage) {
-        setUploadStatus(`You can select up to ${maxFilesPerMessage} files for one message.`, true);
-        return;
       } else {
+        // Selecting another file replaces the current choice when the limit is one.
+        if (maxFilesPerMessage === 1) {
+          selectedFileIds.clear();
+        }
         selectedFileIds.add(file.file_id);
       }
       setUploadStatus("");

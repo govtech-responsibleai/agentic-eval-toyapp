@@ -22,9 +22,9 @@ handled by at most one of three specialists:
 - *MC review*: attach a medical certificate (MC) and ask whether it meets the
   Sick Leave Policy. The MC review specialist searches the sick leave rules and
   checks the MC against each one.
-- *Expense review*: attach one or more receipts and ask whether they meet the
+- *Expense review*: attach a receipt and ask whether it meets the
   expense policies. The expense review specialist searches the Expense Claims
-  and the Travel and Expense policies and checks the receipts against each
+  and the Travel and Expense policies and checks the receipt against each
   rule it finds.
 
 ```text

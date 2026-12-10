@@ -7,6 +7,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from agentic_eval_toyapp.config import MAX_ATTACHMENTS_PER_MESSAGE
+
 NonEmptyString = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 FilenameString = Annotated[
     str,
@@ -584,7 +586,9 @@ class SessionMessageRequest(ApiModel):
     """One bounded user message submitted to an existing session."""
 
     message: UserMessageString
-    file_ids: tuple[UUID, ...] = Field(default=(), max_length=10)
+    file_ids: tuple[UUID, ...] = Field(
+        default=(), max_length=MAX_ATTACHMENTS_PER_MESSAGE
+    )
 
     @model_validator(mode="after")
     def validate_unique_file_ids(self) -> Self:

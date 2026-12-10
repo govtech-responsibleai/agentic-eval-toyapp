@@ -132,7 +132,7 @@
                 <ul>
                   <li>Select files and send a message to have them checked.</li>
                   <li>Deselect a file to exclude it from your messages.</li>
-                  <li>You can select up to {{ max_files_per_message }} files for one message.</li>
+                  <li>You can select {{ "one file" if max_files_per_message == 1 else max_files_per_message ~ " files" }} for one message.</li>
                 </ul>
               </div>
             </div>

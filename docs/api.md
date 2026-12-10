@@ -44,8 +44,7 @@ curl -i -X DELETE \
 ```
 
 A successful deletion returns HTTP 204. To have retained files checked,
-submit their IDs with a message. One message can carry up to
-`TOYAPP_UPLOAD_MAX_FILES_PER_MESSAGE` file IDs, which is 10 by default:
+submit their ID with a message. One message can carry at most one file ID:
 
 ```bash
 curl -s -X POST \
@@ -102,7 +101,7 @@ accepted types are listed in [Configuration](configuration.md#report-uploads).
 | 415 | `unsupported_file_type` | The extension and media type are not a supported pair, the content is not an image of the declared type, the PDF signature is missing, the image is HEIC or HEIF, or the filename is invalid |
 | 422 | `attachment_processing_failed` | The file is empty, not valid UTF-8, encrypted, malformed, truncated, or has no extractable text |
 | 422 | `attachment_unreadable` | The model could not read any text in the uploaded image; nothing is stored |
-| 422 | `too_many_attachments` | A message attaches more files than the per-message limit |
+| 422 | `too_many_attachments` | A message attaches more than one file |
 | 503 | `server_busy` | The session store is at its memory budget and no idle session could be evicted, or an image upload found the admission cap full; retry after `Retry-After` |
 | 503 | `transcription_unavailable` | The model call that transcribes an image failed or returned an invalid reply; nothing is stored |
 | 503 | `attachment_store_unavailable` | The report store cannot be reached |
