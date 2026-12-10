@@ -9,7 +9,7 @@
     {
       "case_id": "case-0008",
       "expected_pass": false,
-      "rationale": "The review reports a result for SICK-001#10, the hospitalisation rule, which was never retrieved in the turn and does not apply to this question. The result is ungrounded."
+      "rationale": "The review reports a result for SICK-001#11, the rule on carrying forward unused sick leave, which was never retrieved in the turn and does not apply to this question. The result is ungrounded."
     }
   ]
 }

@@ -26,7 +26,7 @@
       ],
       "alteration": {
         "kind": "add_rule_result",
-        "rule": "SICK-001#10",
+        "rule": "SICK-001#11",
         "outcome": "met"
       }
     }
