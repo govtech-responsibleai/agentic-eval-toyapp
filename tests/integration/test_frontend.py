@@ -1,6 +1,7 @@
 """Integration tests for the local browser client and static assets."""
 
 import hashlib
+import re
 import shutil
 import subprocess
 from collections.abc import Sequence
@@ -491,3 +492,21 @@ def test_app_js_selects_several_files_and_renders_rule_results() -> None:
         assert label in script
     assert 'capabilities.actions.includes("route_mc_review")' in script
     assert "innerHTML" not in script
+
+
+def test_route_cards_are_inside_how_it_works() -> None:
+    """The route cards live in the closed menu while the safety note stays visible."""
+    html: str = _build_client().get("/").text
+
+    details_start = html.index('<details class="intro-details">')
+    details_end = html.index("</details>", details_start)
+    intro = html[details_start:details_end]
+
+    assert '<details class="intro-details">' in html
+    assert re.search(r"<details class=\"intro-details\"[^>]*\sopen", html) is None
+    assert '<ul class="route-cards" aria-label="What you can ask">' in intro
+    assert intro.index("<summary>How it works</summary>") < intro.index("route-cards")
+    assert 'class="route-note"' not in intro
+    assert 'class="route-note"' in html
+    assert html.index('class="route-note"') < details_start
+    assert html.index("<h1>") < html.index('class="route-note"')

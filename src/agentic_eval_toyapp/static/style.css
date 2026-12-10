@@ -166,9 +166,9 @@ h3 {
 
 .route-cards {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: 1fr;
   gap: 0.65rem;
-  margin: 0;
+  margin: 0.6rem 0 0;
   padding: 0;
   list-style: none;
 }
@@ -189,11 +189,16 @@ h3 {
   font-size: 0.98rem;
 }
 
-.route-card p {
-  margin-bottom: 0;
+.route-card p,
+.intro-details .route-card p {
+  margin: 0;
+  font-size: inherit;
+  letter-spacing: normal;
+  line-height: inherit;
 }
 
-.route-card .route-example {
+.route-card .route-example,
+.intro-details .route-card .route-example {
   margin-top: 0.3rem;
   font-style: italic;
 }
@@ -1465,10 +1470,6 @@ h3 {
     padding-left: 1rem;
   }
 
-  .route-cards {
-    grid-template-columns: 1fr;
-  }
-
   .app-shell {
     gap: 0.85rem;
     padding-right: 0.65rem;
@@ -1603,8 +1604,97 @@ h3 {
   padding: 1.5rem 1rem;
 }
 
+.policies-layout {
+  display: grid;
+  grid-template-columns: 15rem minmax(0, 1fr);
+  gap: 1.5rem;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 0 1rem;
+}
+
+.policies-layout .policies-main {
+  max-width: none;
+  margin: 0;
+  padding: 1.5rem 0;
+}
+
+.policies-nav {
+  position: sticky;
+  top: 1rem;
+  align-self: start;
+  max-height: calc(100vh - 2rem);
+  margin-top: 1.5rem;
+  overflow-y: auto;
+  font-size: 0.8rem;
+}
+
+.policies-nav ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.policies-nav li {
+  margin-bottom: 0.4rem;
+}
+
+.policies-nav a {
+  color: var(--primary-dark);
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+@media (max-width: 800px) {
+  .policies-layout {
+    display: block;
+  }
+
+  .policies-nav {
+    position: static;
+    max-height: none;
+    margin-top: 0;
+    overflow-y: visible;
+  }
+
+  .policies-nav ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem 1rem;
+  }
+
+  .policies-nav li {
+    margin-bottom: 0;
+  }
+}
+
 .policy-document {
-  margin-bottom: 2rem;
+  margin-bottom: 0.75rem;
+  padding: 0.25rem 1rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  scroll-margin-top: 1rem;
+}
+
+.policy-document > summary {
+  padding: 0.6rem 0;
+  cursor: pointer;
+}
+
+.policy-document > summary h2 {
+  display: inline;
+  margin: 0 0.5rem 0 0;
+  font-size: 1.05rem;
+}
+
+.policy-summary-meta,
+.policies-main .source-metadata {
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.policies-main .source-metadata {
+  margin: 0.25rem 0 0;
 }
 
 .policy-passage {
@@ -1614,6 +1704,11 @@ h3 {
   border-radius: 12px;
   background: var(--surface-solid);
   scroll-margin-top: 1rem;
+}
+
+.policy-passage:focus-visible {
+  outline: 2px solid var(--primary-dark);
+  outline-offset: 2px;
 }
 
 .policy-passage:target {
