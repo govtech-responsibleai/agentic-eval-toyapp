@@ -149,7 +149,7 @@ def test_public_holidays_are_weekdays() -> None:
 def test_default_corpus_checksum_is_stable() -> None:
     """Unexpected corpus edits must be visible to future benchmark fixtures."""
     assert corpus_sha256(load_corpus()) == (
-        "d0fd365246eac8558e0d3c45fc43bf9dae2eb061dcd239b0e88760adb6baf956"
+        "2a06110c8f5c6c7118a963fb6618a43fde45e5861514953e5a16bf3d96e27c94"
     )
 
 

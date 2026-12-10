@@ -912,7 +912,7 @@ dimension: 384
 The validated `northstar-policies-v3` corpus has this canonical checksum:
 
 ```text
-d0fd365246eac8558e0d3c45fc43bf9dae2eb061dcd239b0e88760adb6baf956
+2a06110c8f5c6c7118a963fb6618a43fde45e5861514953e5a16bf3d96e27c94
 ```
 
 The seven policies added after the original MVP cover sick leave, parental

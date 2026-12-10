@@ -194,7 +194,7 @@
       "chunk_id": "SICK-001#8",
       "document_id": "SICK-001",
       "title": "Sick Leave Policy",
-      "text": "An MC must be issued on the first day of the absence or no later than one calendar day after it. An MC is not accepted for any day that is more than one calendar day before the MC's issue date.",
+      "text": "An MC for sick leave must be issued on time. The issue date of the medical certificate must be the first day of the absence or no later than one calendar day after it. An MC is not accepted for any day that is more than one calendar day before its issue date.",
       "metadata": {"topic": "sick-leave", "effective_date": "2026-12-01"}
     },
     {

@@ -93,6 +93,41 @@ def test_pinned_model_retrieves_expected_policy(
 
 @pytest.mark.live
 @pytest.mark.parametrize(
+    ("query", "top_k"),
+    [
+        ("When must my MC be issued?", 3),
+        ("Was my medical certificate issued too late?", 3),
+        # These are searches the live MC reviewer made on 10 December 2026,
+        # with the number of passages it asked for. Before SICK-001#8 was
+        # reworded to name the issue date, neither search returned it.
+        (
+            "Northstar Sick Leave Policy medical certificate requirements for "
+            "sick leave, including required practitioner details, issue date, "
+            "unfit period, and submission timing for absence 1 March 2027 to "
+            "3 March 2027",
+            8,
+        ),
+        (
+            "Northstar Sick Leave Policy medical certificate requirements "
+            "certificate issue date coverage period submission timing and "
+            "working days public holidays Singapore",
+            3,
+        ),
+    ],
+)
+def test_pinned_model_retrieves_the_mc_issue_date_rule(
+    live_retriever: FaissRetriever,
+    query: str,
+    top_k: int,
+) -> None:
+    """An MC review that asks about the issue date must get that rule back."""
+    results = live_retriever.search(query, top_k=top_k)
+
+    assert "SICK-001#8" in {result.chunk_id for result in results}
+
+
+@pytest.mark.live
+@pytest.mark.parametrize(
     ("query", "expected_chunk_ids"),
     [
         (
