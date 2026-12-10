@@ -78,9 +78,11 @@ from agentic_eval_toyapp.multi_agent_tracing import (
 from agentic_eval_toyapp.orchestration_models import CoordinatorActionKind
 from agentic_eval_toyapp.policies import PolicyCorpusResponse, policy_corpus
 from agentic_eval_toyapp.providers import (
+    ChatCompletionClient,
     ExtractiveGenerationProvider,
     GenerationProvider,
     GenerationProviderError,
+    ImageCompletionClient,
     OpenAIChatGenerationProvider,
     OpenAICompatibleChatClient,
     ToolOrReplyCompletionClient,
@@ -424,7 +426,7 @@ def _build_review_agent(
     profile: ReviewProfile,
     *,
     retriever: AsyncRetriever,
-    completion_client: RateLimitedCompletionClient | None,
+    completion_client: ChatCompletionClient | None,
 ) -> ReviewAgent:
     """Construct one review specialist for the MC or the expense profile.
 
@@ -501,11 +503,11 @@ def _build_rag_agent(
     )
 
 
-def _build_coordinator_agent(
+def build_coordinator_agent(
     settings: AppSettings,
     retrieval_limiter: CapacityLimiter,
     *,
-    completion_client: RateLimitedCompletionClient | None = None,
+    completion_client: ChatCompletionClient | None = None,
 ) -> CoordinatorAgent:
     """Construct the coordinator with the RAG and the two review specialists.
 
@@ -611,7 +613,7 @@ def _build_default_agent(
         else shared_client.get()
     )
     if settings.agent_mode is AgentMode.COORDINATOR:
-        return _build_coordinator_agent(
+        return build_coordinator_agent(
             settings, retrieval_limiter, completion_client=completion_client
         )
     return _build_rag_agent(
@@ -619,17 +621,26 @@ def _build_default_agent(
     )
 
 
-def _build_transcriber(
-    settings: AppSettings, shared_client: _SharedCompletionClient
+def build_transcriber(
+    settings: AppSettings,
+    *,
+    completion_client: ImageCompletionClient | None = None,
 ) -> ImageTranscriber:
-    """Construct the image transcriber that matches the generation provider."""
+    """Construct the image transcriber that matches the generation provider.
+
+    Pass ``completion_client`` to share one client with other callers, such as
+    the coordinator; without it a live transcriber builds its own.
+    """
     if settings.generation_provider is GenerationProviderKind.DETERMINISTIC:
         return DeterministicImageTranscriber()
     return OpenAIImageTranscriber(
         model=settings.generation_model,
         revision=settings.generation_model_revision,
         max_tokens=settings.transcription_max_output_tokens,
-        client=shared_client.get(),
+        client=completion_client
+        or _build_completion_client(
+            settings, instrument_with_langfuse=settings.langfuse_enabled
+        ),
         prompt=load_transcription_prompt(),
     )
 
@@ -1066,7 +1077,17 @@ def create_app(
     lazy_transcriber: _Lazy[ImageTranscriber] = _Lazy(
         (lambda: transcriber)
         if transcriber is not None
-        else (lambda: _build_transcriber(resolved_settings, shared_client))
+        else (
+            lambda: build_transcriber(
+                resolved_settings,
+                completion_client=(
+                    None
+                    if resolved_settings.generation_provider
+                    is GenerationProviderKind.DETERMINISTIC
+                    else shared_client.get()
+                ),
+            )
+        )
     )
     lazy_transcription_recorder: _Lazy[TranscriptionTraceRecorder] = _Lazy(
         (lambda: transcription_trace_recorder)

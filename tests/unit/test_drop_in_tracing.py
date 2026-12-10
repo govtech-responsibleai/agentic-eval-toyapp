@@ -523,9 +523,7 @@ def test_coordinator_startup_instruments_the_shared_client(
         }
     )
 
-    app_module._build_coordinator_agent(  # pyright: ignore[reportPrivateUsage]
-        settings, CapacityLimiter(1)
-    )
+    app_module.build_coordinator_agent(settings, CapacityLimiter(1))
 
     assert len(client_arguments) == 1
     assert client_arguments[0]["instrument_with_langfuse"] is True

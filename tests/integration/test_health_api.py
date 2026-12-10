@@ -281,7 +281,7 @@ def test_default_startup_builds_the_coordinator(
     )
     with (
         patch(
-            "agentic_eval_toyapp.app._build_coordinator_agent",
+            "agentic_eval_toyapp.app.build_coordinator_agent",
             return_value=_IntrospectionAgent(),
         ) as build_coordinator,
         patch("agentic_eval_toyapp.app._build_rag_agent") as build_rag,
@@ -473,9 +473,7 @@ def test_default_factory_without_a_bound_limiter_fails_loudly() -> None:
 
 def test_coordinator_and_rag_agents_share_the_lifespan_limiter() -> None:
     """Both default agent modes must receive the one limiter the lifespan created."""
-    from agentic_eval_toyapp.app import (
-        _build_coordinator_agent,  # pyright: ignore[reportPrivateUsage]
-    )
+    from agentic_eval_toyapp.app import build_coordinator_agent
 
     settings = AppSettings(
         generation_provider=GenerationProviderKind.DETERMINISTIC,
@@ -487,7 +485,7 @@ def test_coordinator_and_rag_agents_share_the_lifespan_limiter() -> None:
         patch("agentic_eval_toyapp.app._build_rag_agent") as build_rag,
         patch("agentic_eval_toyapp.app.AsyncRetriever") as async_retriever,
     ):
-        _build_coordinator_agent(settings, limiter)
+        build_coordinator_agent(settings, limiter)
 
     assert build_rag.call_args.args[1] is limiter
     # The review specialists search through the same single retrieval slot.

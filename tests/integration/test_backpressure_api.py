@@ -10,10 +10,10 @@ import pytest
 from httpx2 import ASGITransport, AsyncClient
 
 from agentic_eval_toyapp.app import (
-    _build_coordinator_agent,  # pyright: ignore[reportPrivateUsage]
     _build_default_agent,  # pyright: ignore[reportPrivateUsage]
-    _build_transcriber,  # pyright: ignore[reportPrivateUsage]
     _SharedCompletionClient,  # pyright: ignore[reportPrivateUsage]
+    build_coordinator_agent,
+    build_transcriber,
     create_app,
 )
 from agentic_eval_toyapp.backpressure import RateLimitedCompletionClient
@@ -384,7 +384,7 @@ def test_one_shared_completion_client_serves_every_live_agent() -> None:
         patch("agentic_eval_toyapp.app.ReviewAgent", review_agent),
         patch("agentic_eval_toyapp.app.CoordinatorAgent"),
     ):
-        _build_coordinator_agent(settings, MagicMock())
+        build_coordinator_agent(settings, MagicMock())
 
     shared = coordinator_builder.call_args.kwargs["client"]
     assert isinstance(shared, RateLimitedCompletionClient)
@@ -437,7 +437,7 @@ def test_the_agent_and_the_transcriber_share_one_completion_client() -> None:
         patch("agentic_eval_toyapp.app.OpenAIImageTranscriber", transcriber_class),
     ):
         _build_default_agent(settings, MagicMock(), shared_client)
-        _build_transcriber(settings, shared_client)
+        build_transcriber(settings, completion_client=shared_client.get())
 
     shared = coordinator_builder.call_args.kwargs["client"]
     assert isinstance(shared, RateLimitedCompletionClient)
@@ -460,6 +460,6 @@ def test_deterministic_mode_builds_no_shared_completion_client() -> None:
         patch("agentic_eval_toyapp.app._build_policy_retriever"),
     ):
         _build_default_agent(settings, MagicMock(), shared_client)
-        _build_transcriber(settings, shared_client)
+        build_transcriber(settings)
 
     raw_client.assert_not_called()

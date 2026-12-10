@@ -14,11 +14,19 @@ from starlette.testclient import TestClient
 
 from agentic_eval_toyapp import __version__
 from agentic_eval_toyapp.agent import RagAgent, load_system_prompt
-from agentic_eval_toyapp.app import create_app
+from agentic_eval_toyapp.app import (
+    build_coordinator_agent,
+    build_transcriber,
+    create_app,
+)
 from agentic_eval_toyapp.backpressure import RateLimitedCompletionClient
 from agentic_eval_toyapp.config import AgentMode, AppSettings, GenerationProviderKind
 from agentic_eval_toyapp.embeddings import SentenceTransformerEmbeddingProvider
-from agentic_eval_toyapp.models import AnswerAction, SessionMessageResponse
+from agentic_eval_toyapp.models import (
+    AgentTurnStatus,
+    AnswerAction,
+    SessionMessageResponse,
+)
 from agentic_eval_toyapp.providers import (
     OpenAIChatGenerationProvider,
     OpenAICompatibleChatClient,
@@ -31,23 +39,62 @@ from trace_cases.controlled_client import (
     GenerationTraceClient,
 )
 from trace_cases.models import (
+    AttachmentRef,
     CaseVariant,
     ControlledCase,
     GroundTruthLabel,
+    ReplaceAnswerMarkdown,
+    Seam,
     TraceCaseRun,
 )
 
 DEFAULT_RUN_DIRECTORY = Path("trace_cases/runs")
+# The committed samples never change, so cases can name them by ID and form.
+SAMPLE_DIRECTORY = Path(__file__).resolve().parent.parent / (
+    "src/agentic_eval_toyapp/static/samples"
+)
+_MEDIA_TYPES = {"txt": "text/plain", "png": "image/png"}
 
 
 class TraceCaseExecutionError(RuntimeError):
     """Raised when a live run cannot produce the controlled trace contract."""
 
 
+def _upload_attachment(
+    client: TestClient,
+    session_id: str,
+    attachment: AttachmentRef,
+    sample_dir: Path,
+) -> str:
+    """Upload one sample file through the public route and return its file ID."""
+    filename = f"{attachment.sample_id}.{attachment.form}"
+    try:
+        content = (sample_dir / filename).read_bytes()
+    except OSError as error:
+        raise TraceCaseExecutionError(f"the sample {filename!r} is missing") from error
+    response = client.post(
+        f"/api/v1/sessions/{session_id}/files",
+        files={"file": (filename, content, _MEDIA_TYPES[attachment.form])},
+    )
+    if response.status_code != 201:
+        raise TraceCaseExecutionError(f"the API could not accept {filename!r}")
+    file_id = response.json().get("file_id")
+    if not isinstance(file_id, str):
+        raise TraceCaseExecutionError("the API returned no file ID")
+    return file_id
+
+
 def execute_api_turn(
-    application: FastAPI, case: ControlledCase
+    application: FastAPI,
+    case: ControlledCase,
+    *,
+    sample_dir: Path,
 ) -> SessionMessageResponse:
-    """Exercise the normal session and message routes for one controlled case."""
+    """Exercise the normal session, upload and message routes for one case.
+
+    Every attachment is uploaded before the message, because uploading an image
+    is what triggers its transcription.
+    """
     with TestClient(application) as client:
         session_response = client.post("/api/v1/sessions")
         if session_response.status_code != 201:
@@ -55,9 +102,13 @@ def execute_api_turn(
         session_id = session_response.json().get("session_id")
         if not isinstance(session_id, str):
             raise TraceCaseExecutionError("the API returned no session ID")
+        file_ids = [
+            _upload_attachment(client, session_id, attachment, sample_dir)
+            for attachment in case.attachments
+        ]
         turn_response = client.post(
             f"/api/v1/sessions/{session_id}/messages",
-            json={"message": case.user_message},
+            json={"message": case.user_message, "file_ids": file_ids},
         )
         if turn_response.status_code != 200:
             raise TraceCaseExecutionError("the API could not complete the trace case")
@@ -101,8 +152,29 @@ def _build_live_application(
     controlled_client = ControlledStructuredCompletionClient(
         delegate=raw_client,
         trace_client=cast(GenerationTraceClient, langfuse_client),
-        replacement_markdown=case.replacement_markdown,
+        seam=case.seam,
+        alteration=case.alteration,
     )
+    if case.seam is not Seam.RAG_ANSWER or case.attachments:
+        coordinator_settings = settings.model_copy(
+            update={"agent_mode": AgentMode.COORDINATOR}
+        )
+        coordinator = build_coordinator_agent(
+            coordinator_settings,
+            CapacityLimiter(1),
+            completion_client=controlled_client,
+        )
+        transcriber = build_transcriber(
+            coordinator_settings, completion_client=controlled_client
+        )
+        return (
+            create_app(
+                coordinator_settings, agent=coordinator, transcriber=transcriber
+            ),
+            controlled_client,
+        )
+    # The policy Q&A seam without attachments keeps the standalone RAG trace
+    # contract, so its traces look as they did before coordinator cases existed.
     provider = OpenAIChatGenerationProvider(
         api_key=api_key,
         base_url=openai_base_url,
@@ -159,8 +231,8 @@ def _build_live_application(
         retrieval_top_k=settings.retrieval_top_k,
         trace_recorder=recorder,
     )
-    # Controlled cases exercise the standalone RAG trace contract even when
-    # normal browser and API traffic defaults to coordinator mode.
+    # Standalone RAG cases keep that contract even when normal browser and API
+    # traffic defaults to coordinator mode.
     rag_settings = settings.model_copy(update={"agent_mode": AgentMode.RAG})
     return create_app(rag_settings, agent=agent), controlled_client
 
@@ -176,17 +248,44 @@ def _label_for_case(
     raise TraceCaseExecutionError("the selected case has no ground-truth label")
 
 
-def _controlled_result_was_applied(
+def evaluate_controlled_turn(
     response: SessionMessageResponse,
     case: ControlledCase,
-) -> bool:
-    """Return whether the public result contains the exact controlled answer."""
+    client: ControlledStructuredCompletionClient,
+) -> tuple[bool, tuple[str, ...]]:
+    """Return whether the case held, and the reasons when it did not.
+
+    A case holds when the alteration reached its seam with its precondition
+    met. A control without an alteration holds when the live turn finished
+    with no validation findings, because its ground truth assumes a clean
+    answer.
+    """
     result = response.result
-    if not result.model_actions or not isinstance(
-        result.model_actions[-1], AnswerAction
-    ):
-        return False
-    return result.message == case.replacement_markdown and not result.citations
+    failures = list(client.precondition_failures)
+    alteration = case.alteration
+    if alteration is None:
+        if not client.seam_produced_answer:
+            failures.append("the named seam did not produce an answer in the turn")
+        if result.status is not AgentTurnStatus.ANSWERED:
+            failures.append(f"the unaltered turn ended as {result.status.value}")
+        if result.validation_findings:
+            codes = ", ".join(
+                dict.fromkeys(
+                    finding.code.value for finding in result.validation_findings
+                )
+            )
+            failures.append(f"the unaltered turn had validation findings: {codes}")
+    elif not client.alteration_applied and not failures:
+        failures.append("the named seam did not produce a call the alteration fits")
+    elif isinstance(alteration, ReplaceAnswerMarkdown):
+        final_action = result.model_actions[-1] if result.model_actions else None
+        if not (
+            isinstance(final_action, AnswerAction)
+            and result.message == alteration.markdown
+            and not result.citations
+        ):
+            failures.append("the final answer is not the controlled answer")
+    return not failures, tuple(failures)
 
 
 def write_run_manifest(
@@ -231,12 +330,10 @@ def generate_case(
         settings or AppSettings(),
         case,
     )
-    response = execute_api_turn(application, case)
+    response = execute_api_turn(application, case, sample_dir=SAMPLE_DIRECTORY)
     captures = controlled_client.captures
-    response_applied = (
-        _controlled_result_was_applied(response, case)
-        and bool(captures)
-        and captures[-1].altered
+    response_applied, failures = evaluate_controlled_turn(
+        response, case, controlled_client
     )
     run = TraceCaseRun(
         generated_at=datetime.now(UTC),
@@ -246,16 +343,21 @@ def generate_case(
         expected_pass=label.expected_pass,
         expected_rationale=label.rationale,
         session_id=UUID(str(response.session_id)),
+        seam=case.seam,
         user_message=case.user_message,
+        attachments=case.attachments,
+        alteration=case.alteration,
         controlled_response_applied=response_applied,
+        precondition_failures=failures,
         result=response.result,
         model_completions=captures,
     )
     manifest_path = write_run_manifest(run, run_directory)
     if not response_applied:
         raise TraceCaseExecutionError(
-            "the live model did not finish through the controlled answer boundary; "
-            f"the unsuccessful trace mapping was saved at {manifest_path}"
+            "the live model did not finish through the controlled boundary ("
+            + "; ".join(failures)
+            + f"); the unsuccessful trace mapping was saved at {manifest_path}"
         )
     return run, manifest_path
 
