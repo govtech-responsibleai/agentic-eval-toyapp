@@ -21,6 +21,7 @@ from agentic_eval_toyapp.analysis import (
     ReportAnalysisAgent,
 )
 from agentic_eval_toyapp.app import create_app
+from agentic_eval_toyapp.clock import FixedClock
 from agentic_eval_toyapp.config import AppSettings, GenerationProviderKind
 from agentic_eval_toyapp.coordinator import (
     CoordinatorAgent,
@@ -33,11 +34,14 @@ from agentic_eval_toyapp.models import (
     AttachmentUploadResponse,
     DocumentMetadata,
     RetrievedChunk,
+    RuleOutcome,
+    RuleResult,
     SearchAction,
 )
 from agentic_eval_toyapp.multi_agent_tracing import LangfuseCoordinatorTraceRecorder
 from agentic_eval_toyapp.orchestration_models import (
     CoordinatorAnswerAction,
+    CoordinatorAttachment,
     CoordinatorRequest,
     CoordinatorRouteAnalysisAction,
     CoordinatorRouteRagAction,
@@ -48,6 +52,12 @@ from agentic_eval_toyapp.providers import (
 )
 from agentic_eval_toyapp.reports import StoredReport
 from agentic_eval_toyapp.retrieval import AsyncRetriever
+from agentic_eval_toyapp.review import (
+    MC_REVIEW_PROFILE,
+    ReviewAgent,
+    ScriptedReviewGenerationProvider,
+)
+from agentic_eval_toyapp.review_models import ReviewAnswerAction, ReviewHandoffRequest
 
 
 def _updates() -> list[dict[str, object]]:
@@ -434,3 +444,115 @@ def test_coordinator_trace_recorder_creates_its_client_without_a_mask(
 
     assert len(captured) == 1
     assert "mask" not in captured[0]
+
+
+def _review_attachment() -> CoordinatorAttachment:
+    return CoordinatorAttachment(
+        file_id=uuid4(),
+        filename="mc.md",
+        media_type=AttachmentMediaType.MARKDOWN,
+        byte_size=60,
+        extracted_text="# Medical Certificate\nDr Tan Wei\nUnfit for duty on 9 March",
+    )
+
+
+def _tool_shape(observation: _Observation) -> tuple[str, str, list[str], list[str]]:
+    return (
+        observation.name,
+        observation.kind,
+        sorted(cast(dict[str, object], observation.input)),
+        sorted(key for update in observation.updates for key in update),
+    )
+
+
+@pytest.mark.anyio
+async def test_review_trace_records_search_like_rag() -> None:
+    client = _Client()
+    results = _Retriever().search("annual leave")
+
+    async with _recorder(client).start_turn(
+        session_id="session-review", user_message="Check", history_message_count=0
+    ) as trace:
+        with trace.delegate_rag("Explain leave") as rag_trace:
+            rag_trace.record_search(query="annual leave", top_k=3, results=results)
+        with trace.delegate_review(
+            MC_REVIEW_PROFILE, "Check my MC", (_review_attachment(),)
+        ) as review:
+            review.record_search(query="annual leave", top_k=3, results=results)
+            review.record_search(
+                query="annual leave",
+                top_k=3,
+                results=None,
+                error_code="retrieval_error",
+            )
+
+    rag_search, review_search, review_failure = (
+        item for item in client.observations if item.name == "search_knowledge_base"
+    )
+    assert _tool_shape(review_search) == _tool_shape(rag_search)
+    assert review_search.input == rag_search.input
+    assert review_search.updates == rag_search.updates
+    assert review_search.depth == rag_search.depth
+    assert _updated(review_failure, "output") == [{"error_code": "retrieval_error"}]
+    assert _updated(review_failure, "level") == ["ERROR"]
+
+
+@pytest.mark.anyio
+async def test_delegate_review_records_full_attachment_text() -> None:
+    client = _Client()
+    attachment = _review_attachment()
+    agent = ReviewAgent(
+        profile=MC_REVIEW_PROFILE,
+        provider=ScriptedReviewGenerationProvider(
+            (
+                SearchAction(query="MC rules", top_k=1),
+                ReviewAnswerAction(
+                    kind="answer",
+                    markdown="Named doctor. [LEAVE-001#1]",
+                    citations=("LEAVE-001#1",),
+                    rule_results=(
+                        RuleResult(rule="LEAVE-001#1", outcome=RuleOutcome.MET),
+                    ),
+                ),
+            )
+        ),
+        retriever=AsyncRetriever(_Retriever(), CapacityLimiter(1)),
+        clock=FixedClock(date(2026, 3, 10)),
+        system_prompt="Review.",
+    )
+
+    async with _recorder(client).start_turn(
+        session_id="session-review", user_message="Check", history_message_count=0
+    ) as trace:
+        with trace.delegate_review(
+            MC_REVIEW_PROFILE, "Check my MC", (attachment,)
+        ) as review:
+            result = await agent.run(
+                ReviewHandoffRequest(task="Check my MC", attachments=(attachment,))
+            )
+            review.complete(result)
+
+    assert result.status is AgentTurnStatus.ANSWERED
+    assert _shape(client) == [
+        ("agent-turn", "agent", 0),
+        ("delegate-mc-review", "agent", 1),
+        ("inspect-content", "span", 2),
+        ("select-review", "span", 2),
+        ("search_knowledge_base", "tool", 2),
+        ("select-review", "span", 2),
+        ("validate-review", "evaluator", 2),
+    ]
+    delegate = client.observations[1]
+    delegate_input = cast(dict[str, Any], delegate.input)
+    assert delegate_input["task"] == "Check my MC"
+    assert delegate_input["attachments"][0]["text"] == attachment.extracted_text
+    assert delegate_input["attachments"][0]["filename"] == "mc.md"
+    assert _updated(delegate, "output") == [result.message]
+    for observation in client.observations[3], client.observations[5]:
+        span_input = _span_input(observation)
+        assert span_input["review_date"] == "2026-03-10"
+    validation = client.observations[6]
+    validation_input = cast(dict[str, Any], validation.input)
+    assert validation_input["rule_results"] == [
+        {"rule": "LEAVE-001#1", "outcome": "met", "evidence": None}
+    ]

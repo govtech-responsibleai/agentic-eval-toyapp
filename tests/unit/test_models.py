@@ -34,11 +34,14 @@ from agentic_eval_toyapp.models import (
     ModelRequest,
     PageLocator,
     RetrievedChunk,
+    RuleOutcome,
+    RuleResult,
     SearchAction,
     SectionLocator,
     SessionMessageRequest,
     SessionResponse,
     TerminationReason,
+    ValidationFindingCode,
 )
 
 _AGENT_ACTION_ADAPTER: TypeAdapter[AgentAction] = TypeAdapter(AgentAction)
@@ -553,6 +556,63 @@ def test_agent_result_requires_contiguous_execution_step_sequence() -> None:
             searches=0,
             model_actions=(action,),
             execution_steps=(step.model_copy(update={"sequence": 2}),),
+        )
+
+
+def test_rule_result_contract_and_review_vocabulary() -> None:
+    """Review rule results name a chunk, an outcome and optional evidence."""
+    assert [outcome.value for outcome in RuleOutcome] == [
+        "met",
+        "not_met",
+        "cannot_tell",
+    ]
+    assert ValidationFindingCode.RULE_NOT_RETRIEVED.value == "rule_not_retrieved"
+    assert ValidationFindingCode.DUPLICATE_RULE_RESULT.value == "duplicate_rule_result"
+    assert ExecutionAgent.MC_REVIEW.value == "mc_review"
+    assert ExecutionAgent.EXPENSE_REVIEW.value == "expense_review"
+    assert ExecutionAgent.ANALYSIS.value == "analysis"
+
+    rule = RuleResult(rule=" SICK-001#5 ", outcome=RuleOutcome.MET)
+    assert rule.rule == "SICK-001#5"
+    assert rule.evidence is None
+    with pytest.raises(ValidationError):
+        RuleResult(rule=" ", outcome=RuleOutcome.MET)
+    with pytest.raises(ValidationError):
+        RuleResult.model_validate({"rule": "SICK-001#5", "outcome": "approved"})
+
+
+def test_agent_result_allows_rule_results_only_when_answered() -> None:
+    """A clarification or failure cannot carry rule results."""
+    rule = RuleResult(rule="SICK-001#5", outcome=RuleOutcome.CANNOT_TELL)
+    answered = AgentTurnResult(
+        status=AgentTurnStatus.ANSWERED,
+        message="Answer",
+        termination_reason=TerminationReason.ANSWERED,
+        model_calls=1,
+        searches=0,
+        model_actions=(AnswerAction(markdown="Answer", citations=()),),
+        rule_results=(rule,),
+    )
+    assert answered.rule_results == (rule,)
+
+    with pytest.raises(ValidationError, match="rule_results"):
+        AgentTurnResult(
+            status=AgentTurnStatus.CLARIFICATION_REQUIRED,
+            message="Which days?",
+            termination_reason=TerminationReason.CLARIFICATION_REQUIRED,
+            model_calls=1,
+            searches=0,
+            model_actions=(ClarifyAction(question="Which days?"),),
+            rule_results=(rule,),
+        )
+    with pytest.raises(ValidationError, match="rule_results"):
+        AgentTurnResult(
+            status=AgentTurnStatus.FAILED,
+            message="Failed.",
+            termination_reason=TerminationReason.PROVIDER_ERROR,
+            model_calls=1,
+            searches=0,
+            rule_results=(rule,),
         )
 
 

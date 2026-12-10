@@ -1,6 +1,7 @@
 """Stable report source spans for model input and reference validation."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from typing import Literal
 from uuid import UUID
 
 from agentic_eval_toyapp.models import (
@@ -19,6 +20,11 @@ class SourceBlock:
     file_id: UUID
     locator: AttachmentLocator
     text: str
+    # The review specialists show the model each block's file name and whether
+    # its text was transcribed from an image. The defaults keep blocks built
+    # without an attachment, such as test fixtures, valid.
+    filename: str | None = None
+    text_origin: Literal["extracted", "transcribed"] = "extracted"
 
 
 def _source_sections(attachment: CoordinatorAttachment) -> tuple[SourceBlock, ...]:
@@ -87,5 +93,11 @@ def source_blocks(
 ) -> tuple[SourceBlock, ...]:
     """Preserve all extracted report content with stable page/section locators."""
     return tuple(
-        block for attachment in attachments for block in _source_sections(attachment)
+        replace(
+            block,
+            filename=attachment.filename,
+            text_origin=attachment.text_origin,
+        )
+        for attachment in attachments
+        for block in _source_sections(attachment)
     )

@@ -183,6 +183,39 @@ class _LangfuseModelActionObservation:
         )
 
 
+def record_search_observation(
+    client: Langfuse,
+    *,
+    query: str,
+    top_k: int,
+    results: tuple[RetrievedChunk, ...] | None,
+    error_code: str | None = None,
+) -> None:
+    """Record one executed knowledge-base search as a tool observation.
+
+    Policy Q&A and the review specialists both call this, so METIS tool
+    graders see the same observation name, type and fields in every flow.
+    """
+    output: object
+    if results is None:
+        output = {"error_code": error_code or "retrieval_error"}
+    else:
+        output = [result.model_dump(mode="json") for result in results]
+    with client.start_as_current_observation(
+        name=SEARCH_TOOL_NAME,
+        as_type="tool",
+        input={"query": query, "top_k": top_k},
+    ) as observation:
+        observation.update(
+            output=output,
+            level="ERROR" if error_code else "DEFAULT",
+            status_message=error_code,
+            metadata={
+                "result_count": 0 if results is None else len(results),
+            },
+        )
+
+
 class LangfuseTurnTrace:
     def __init__(self, *, client: Langfuse, root_observation: Any) -> None:
         self._client = client
@@ -217,24 +250,13 @@ class LangfuseTurnTrace:
         results: tuple[RetrievedChunk, ...] | None,
         error_code: str | None = None,
     ) -> None:
-        output: object
-        if results is None:
-            output = {"error_code": error_code or "retrieval_error"}
-        else:
-            output = [result.model_dump(mode="json") for result in results]
-        with self._client.start_as_current_observation(
-            name=SEARCH_TOOL_NAME,
-            as_type="tool",
-            input={"query": query, "top_k": top_k},
-        ) as observation:
-            observation.update(
-                output=output,
-                level="ERROR" if error_code else "DEFAULT",
-                status_message=error_code,
-                metadata={
-                    "result_count": 0 if results is None else len(results),
-                },
-            )
+        record_search_observation(
+            self._client,
+            query=query,
+            top_k=top_k,
+            results=results,
+            error_code=error_code,
+        )
 
     def record_clarification(self, question: str) -> None:
         # Asking the user is a reply that ends the turn, not a tool call, so it

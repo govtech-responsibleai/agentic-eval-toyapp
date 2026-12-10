@@ -30,6 +30,10 @@ _SETTING_ENV_VARS = (
     "TOYAPP_AGENT_MODE",
     "TOYAPP_COORDINATOR_MAX_MODEL_CALLS",
     "TOYAPP_ANALYSIS_MAX_OUTPUT_TOKENS",
+    "TOYAPP_REVIEW_MAX_SEARCHES",
+    "TOYAPP_REVIEW_MAX_MODEL_CALLS",
+    "TOYAPP_REVIEW_MAX_OUTPUT_TOKENS",
+    "TOYAPP_REVIEW_TIMEZONE",
     "TOYAPP_GENERATION_PROVIDER",
     "TOYAPP_GENERATION_MODEL",
     "TOYAPP_GENERATION_MODEL_REVISION",
@@ -350,6 +354,12 @@ def test_settings_reject_blank_required_text(field: str) -> None:
         ("generation_max_tokens", 0),
         ("analysis_max_output_tokens", 0),
         ("analysis_max_output_tokens", 16_385),
+        ("review_max_searches", 0),
+        ("review_max_searches", 4),
+        ("review_max_model_calls", 1),
+        ("review_max_model_calls", 6),
+        ("review_max_output_tokens", 255),
+        ("review_max_output_tokens", 16_385),
         ("generation_timeout_seconds", 0),
         ("session_max_turns", 0),
         ("session_max_turns", 101),
@@ -381,6 +391,37 @@ def test_settings_reject_invalid_retrieval_values(field: str, value: float) -> N
     """Retrieval limits must stay within their mathematical domains."""
     with pytest.raises(ValidationError):
         AppSettings.model_validate({field: value})
+
+
+def test_review_settings_default_to_the_documented_values() -> None:
+    settings = AppSettings()
+
+    assert settings.review_max_searches == 2
+    assert settings.review_max_model_calls == 4
+    assert settings.review_max_output_tokens == 4_096
+    assert settings.review_timezone == "Asia/Singapore"
+
+
+def test_review_settings_read_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TOYAPP_REVIEW_MAX_SEARCHES", "3")
+    monkeypatch.setenv("TOYAPP_REVIEW_MAX_MODEL_CALLS", "5")
+    monkeypatch.setenv("TOYAPP_REVIEW_MAX_OUTPUT_TOKENS", "8192")
+    monkeypatch.setenv("TOYAPP_REVIEW_TIMEZONE", " UTC ")
+
+    settings = AppSettings()
+
+    assert settings.review_max_searches == 3
+    assert settings.review_max_model_calls == 5
+    assert settings.review_max_output_tokens == 8_192
+    assert settings.review_timezone == "UTC"
+
+
+@pytest.mark.parametrize("timezone", ["Mars/Olympus_Mons", "   ", "Asia"])
+def test_review_timezone_rejects_unknown_zones(timezone: str) -> None:
+    with pytest.raises(ValidationError, match="timezone"):
+        AppSettings.model_validate({"review_timezone": timezone})
 
 
 def test_backpressure_settings_default_to_the_documented_values() -> None:

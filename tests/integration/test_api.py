@@ -225,6 +225,7 @@ def test_session_message_and_snapshot_flow_uses_the_rag_agent() -> None:
         "model_actions",
         "execution_steps",
         "attachment_references",
+        "rule_results",
         "termination_reason",
         "model_calls",
         "searches",

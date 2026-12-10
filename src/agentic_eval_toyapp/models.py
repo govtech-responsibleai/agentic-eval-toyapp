@@ -228,6 +228,30 @@ AgentAction = Annotated[
 ]
 
 
+def check_action_budget(
+    *,
+    retrieved_chunks: tuple[RetrievedChunk, ...],
+    retrieval_attempted: bool,
+    available_actions: tuple[AgentActionKind, ...],
+    remaining_searches: int,
+) -> None:
+    """Reject a model request whose retrieval state or action budget disagree.
+
+    Policy Q&A and the review specialists share this check, so both loops
+    offer the model the same kinds of action under the same rules.
+    """
+    if retrieved_chunks and not retrieval_attempted:
+        raise ValueError("retrieved chunks require an attempted retrieval")
+    if not available_actions:
+        raise ValueError("at least one available action is required")
+    if len(available_actions) != len(set(available_actions)):
+        raise ValueError("available actions must be unique")
+    if set(available_actions) == {AgentActionKind.SEARCH}:
+        raise ValueError("an answer or clarify action must be available")
+    if AgentActionKind.SEARCH in available_actions and remaining_searches == 0:
+        raise ValueError("search cannot be available when no searches remain")
+
+
 class ModelRequest(ApiModel):
     """Information exposed to a generation provider for one action."""
 
@@ -249,19 +273,12 @@ class ModelRequest(ApiModel):
     @model_validator(mode="after")
     def validate_retrieval_state(self) -> Self:
         """Keep retrieval context and the current action budget consistent."""
-        if self.retrieved_chunks and not self.retrieval_attempted:
-            raise ValueError("retrieved chunks require an attempted retrieval")
-        if not self.available_actions:
-            raise ValueError("at least one available action is required")
-        if len(self.available_actions) != len(set(self.available_actions)):
-            raise ValueError("available actions must be unique")
-        if set(self.available_actions) == {AgentActionKind.SEARCH}:
-            raise ValueError("an answer or clarify action must be available")
-        if (
-            AgentActionKind.SEARCH in self.available_actions
-            and self.remaining_searches == 0
-        ):
-            raise ValueError("search cannot be available when no searches remain")
+        check_action_budget(
+            retrieved_chunks=self.retrieved_chunks,
+            retrieval_attempted=self.retrieval_attempted,
+            available_actions=self.available_actions,
+            remaining_searches=self.remaining_searches,
+        )
         return self
 
 
@@ -280,6 +297,8 @@ class ValidationFindingCode(StrEnum):
     DUPLICATE_CITATION = "duplicate_citation"
     REPORT_REFERENCE_INVALID = "attachment_reference_invalid"
     REPORT_EXCERPT_NOT_FOUND = "attachment_excerpt_not_found"
+    RULE_NOT_RETRIEVED = "rule_not_retrieved"
+    DUPLICATE_RULE_RESULT = "duplicate_rule_result"
 
 
 class ValidationFinding(ApiModel):
@@ -400,12 +419,33 @@ class AttachmentReference(ApiModel):
     excerpt: ExcerptString
 
 
+class RuleOutcome(StrEnum):
+    """How an attachment measures against one retrieved policy rule."""
+
+    MET = "met"
+    NOT_MET = "not_met"
+    CANNOT_TELL = "cannot_tell"
+
+
+class RuleResult(ApiModel):
+    """A review specialist's judgement of one retrieved rule.
+
+    ``rule`` is the chunk ID of the retrieved passage that states the rule.
+    """
+
+    rule: NonEmptyString
+    outcome: RuleOutcome
+    evidence: AttachmentReference | None = None
+
+
 class ExecutionAgent(StrEnum):
     """Public agent roles that may appear in a Phase 2 execution timeline."""
 
     COORDINATOR = "coordinator"
     RAG = "rag"
     ANALYSIS = "analysis"
+    MC_REVIEW = "mc_review"
+    EXPENSE_REVIEW = "expense_review"
 
 
 class ExecutionAction(StrEnum):
@@ -475,6 +515,7 @@ class AgentTurnResult(ApiModel):
     model_actions: tuple[AgentAction, ...] = ()
     execution_steps: tuple[ExecutionStep, ...] = ()
     attachment_references: tuple[AttachmentReference, ...] = ()
+    rule_results: tuple[RuleResult, ...] = ()
     termination_reason: TerminationReason
     model_calls: int = Field(ge=0)
     searches: int = Field(ge=0)
@@ -484,6 +525,8 @@ class AgentTurnResult(ApiModel):
         """Keep status, evidence, citations, and counters internally consistent."""
         if self.searches > self.model_calls:
             raise ValueError("searches cannot exceed model_calls")
+        if self.rule_results and self.status is not AgentTurnStatus.ANSWERED:
+            raise ValueError("rule_results are only allowed on answered results")
         if tuple(step.sequence for step in self.execution_steps) != tuple(
             range(1, len(self.execution_steps) + 1)
         ):
