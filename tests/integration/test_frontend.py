@@ -519,6 +519,7 @@ def test_other_files_are_locked_once_the_limit_is_reached() -> None:
 
     assert "!isSelected && selectedFileIds.size >= maxFilesPerMessage" in script
     assert "select.disabled = true;" in script
+    assert '" is-locked"' in script
     assert "Deselect the selected file first." in script
     assert "You can select up to" not in script
 

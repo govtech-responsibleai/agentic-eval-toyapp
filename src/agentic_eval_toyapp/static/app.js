@@ -239,7 +239,7 @@ function renderFiles() {
     // Once the per-message limit is reached, other files can't be selected
     // until one is deselected, so the limit is visible rather than silent.
     const isLocked = !isSelected && selectedFileIds.size >= maxFilesPerMessage;
-    item.className = `uploaded-file${isSelected ? " is-selected" : ""}`;
+    item.className = `uploaded-file${isSelected ? " is-selected" : ""}${isLocked ? " is-locked" : ""}`;
     const description = document.createElement("div");
     description.className = "uploaded-file-description";
     description.append(createTextElement("strong", file.filename));

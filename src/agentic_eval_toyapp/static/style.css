@@ -1024,6 +1024,16 @@ h3 {
   background: var(--primary-soft);
 }
 
+/* A file that can't be selected until the current one is deselected. Delete
+   stays at full strength because it still works. */
+.uploaded-file.is-locked {
+  background: rgba(0, 0, 0, 0.04);
+}
+
+.uploaded-file.is-locked .uploaded-file-description {
+  opacity: 0.5;
+}
+
 .uploaded-file-description {
   display: grid;
   gap: 0.15rem;
