@@ -147,6 +147,8 @@ def test_compact_file_panel_and_composer_upload_controls() -> None:
     )
     assert 'id="upload-control" class="tooltip-anchor" hidden' in composer
     assert 'id="report-upload" type="file"' in composer
+    upload_input = composer.split('id="report-upload"', 1)[1].split(">", 1)[0]
+    assert upload_input.endswith(" hidden disabled")
     assert 'aria-describedby="upload-tooltip"' in composer
     assert (
         "Choose a text, Markdown, PDF or image file, such as an MC or a receipt"
@@ -545,6 +547,13 @@ def test_locator_labels_for_whole_files_and_transcriptions_are_plain() -> None:
     assert 'return "transcription";' in script
 
 
+def test_unmatched_citation_link_says_the_passage_was_not_retrieved() -> None:
+    """A citation outside the retrieved sources explains that to screen readers."""
+    script = _build_client().get("/static/app.js").text
+
+    assert "This passage was not among the retrieved sources." in script
+
+
 def test_upload_tooltip_describes_one_file_per_message() -> None:
     """The help text allows several uploads but one file per message."""
     html = _build_client().get("/").text
@@ -563,6 +572,7 @@ def test_app_js_has_no_analysis_names() -> None:
 
 
 def test_app_js_selects_one_file_and_renders_rule_results() -> None:
+    """The script keeps one selected file per message and renders rule cards."""
     script = _build_client().get("/static/app.js").text
 
     assert "const selectedFileIds = new Set()" in script

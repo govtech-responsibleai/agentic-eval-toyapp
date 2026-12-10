@@ -179,7 +179,7 @@ async def test_unavailable_report_store_fails_readiness_and_report_requests() ->
     assert readiness.json()["checks"][2] == {
         "name": "report_store",
         "status": "fail",
-        "detail": "configured report store is unavailable",
+        "detail": "configured file store is unavailable",
     }
 
     response = client.get(f"/api/v1/sessions/{session.session_id}/files")

@@ -316,3 +316,19 @@ def test_large_png_is_still_normalised_without_draft() -> None:
 
     assert (image.width, image.height) == (2000, 500)
     assert _decode(image).format == "JPEG"
+
+
+@pytest.mark.parametrize("method", ["thumbnail", "save"])
+def test_failure_while_shrinking_or_saving_is_a_processing_error(
+    monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    """A Pillow error after a successful decode maps to a 4xx, not a 500."""
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise OSError("simulated encoder failure")
+
+    content = make_image("Receipt", "PNG", (300, 120))
+    monkeypatch.setattr(Image.Image, method, fail)
+
+    with pytest.raises(ReportProcessingError, match="could not be read"):
+        normalise_image(filename="receipt.png", media_type="image/png", content=content)

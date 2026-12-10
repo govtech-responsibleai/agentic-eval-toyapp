@@ -1771,27 +1771,49 @@ def test_failed_transcription_keeps_its_own_trace_status() -> None:
     assert recorder.statuses == ["fail:transcription_unavailable"]
 
 
-def test_full_session_refuses_an_image_without_a_model_call() -> None:
-    """A session at its file limit returns 409 before spending a transcription."""
+class _DecodeCountingProcessor(ReportProcessor):
+    """Count how many images reach the decoder."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            max_bytes=5_000, max_pdf_pages=5, max_extracted_characters=1_000
+        )
+        self.decoded = 0
+
+    def prepare_image(
+        self, *, filename: str, media_type: str, content: bytes
+    ) -> NormalisedImage:
+        self.decoded += 1
+        return super().prepare_image(
+            filename=filename, media_type=media_type, content=content
+        )
+
+
+def test_full_session_refuses_an_image_before_decoding_or_a_model_call() -> None:
+    """A session at its file limit returns 409 before the decode slot or a model call."""
     transcriber = ScriptedImageTranscriber(
         [Transcription(legible=True, text="First receipt")]
     )
+    processor = _DecodeCountingProcessor()
     application = create_app(
         AppSettings(upload_max_files_per_session=1, langfuse_enabled=False),
         session_store=InMemorySessionStore(),
         agent=_CountingAgent(),
         transcriber=transcriber,
+        report_processor=processor,
     )
     client = cast(Client, TestClient(application))
     session_id = client.post("/api/v1/sessions").json()["session_id"]
     assert _upload_image(client, session_id, filename="a.png").status_code == 201
     assert transcriber.filenames == ("a.png",)
+    assert processor.decoded == 1
 
     response = _upload_image(client, session_id, filename="b.png")
 
     assert response.status_code == 409
     assert response.json()["code"] == "attachment_capacity_reached"
     assert transcriber.filenames == ("a.png",)
+    assert processor.decoded == 1
 
 
 @pytest.mark.parametrize(

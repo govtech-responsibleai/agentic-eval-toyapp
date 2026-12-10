@@ -23,7 +23,7 @@
       details.open = true;
     }
     target.scrollIntoView();
-    if (target.tabIndex === -1 && target.hasAttribute("tabindex")) {
+    if (target.hasAttribute("tabindex")) {
       target.focus({ preventScroll: true });
     }
   }

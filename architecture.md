@@ -325,7 +325,7 @@ The default top-level agent is the coordinator and the default generation
 provider is the live OpenAI-compatible provider. Standalone RAG mode and the
 deterministic provider must each be selected explicitly. Langfuse is
 independently configured and exports coordinator or standalone RAG turns.
-Report byte, PDF-page, extracted-character,
+File byte, PDF-page, extracted-character,
 per-message attachment, and per-session retention bounds are validated
 settings.
 
@@ -455,7 +455,7 @@ queue without holding the slot, and an exception in `search` releases it. When a
 search had to wait, one INFO line `toyapp_retrieval event=slot_wait` records the
 queue depth and wait in milliseconds, with session and turn IDs and never the
 query text. The queue has no size limit or timeout, and the limiter is per
-process, which matches the single-worker deployment. Report upload parsing runs
+process, which matches the single-worker deployment. File upload parsing runs
 on the default thread pool, outside this limiter. There is deliberately no
 setting for the limit; the measurements and rationale are in issue #52.
 
@@ -478,7 +478,7 @@ on a running turn.
 In-memory sessions and uploaded files are bounded by a `SessionMemoryLedger`
 (`session_memory.py`) that both in-memory stores share. It keeps each tracked
 session's estimated size (a fixed 1 KiB allowance, retained message text, and
-each report's original bytes, extracted text and page text) and its last
+each file's original bytes, extracted text and page text) and its last
 access, in an ordered dictionary with the longest-idle session first. Each
 store updates it by adding or subtracting only the size of what changed, and
 `get()`, which every session route reaches through `access_session`, records
@@ -487,7 +487,7 @@ the access.
 Neither store refers to the other. Each registers a callback with the ledger
 that removes one session's data from that store, and the session store also
 registers a check for whether a session's turn lock is held. Before a session
-is created, a report is stored, or a turn starts, `ensure_room` first removes
+is created, a file is stored, or a turn starts, `ensure_room` first removes
 sessions idle for `session_idle_ttl_seconds`, then plans which longest-idle
 sessions would have to go for the incoming data to fit
 `session_memory_budget_bytes`. It removes them only when the plan frees enough
@@ -505,7 +505,7 @@ checks it after extraction, so neither writes into a removed session.
       session_id -> {session_bytes, report_bytes, last_access}, idle order
              ▲                                        ▲
   track / touch / adjust                       adjust (add, delete)
-  remove(sid), turn lock held?                 remove(sid) -> reports removed
+  remove(sid), turn lock held?                 remove(sid) -> files removed
              │                                        │
     InMemorySessionStore                     InMemoryReportStore
 ```
@@ -518,7 +518,7 @@ workers cannot silently overwrite one another's turns.
 Every key a non-demo session owns carries the same idle TTL
 (`session_idle_ttl_seconds`, 30 days by default). Writes set it with
 `SET ... EX`, so no write path can strip it, and every request that touches the
-session renews the session key and all of its report keys together through the
+session renews the session key and all of its file keys together through the
 API's `access_session` helper. Seeded demo sessions have no TTL.
 
 Redis memory is bounded by the app rather than by Redis. `RedisMemoryGuard`
@@ -529,21 +529,21 @@ two shared keys: the sorted set `<prefix>:sessions:lru` of last-access times and
 the hash `<prefix>:sessions:bytes` of estimated sizes. Eviction is one Lua
 script, so a session is removed completely or not at all, and concurrent app
 instances never evict the same session twice. Demo sessions, sessions holding a
-turn or report lock, and the requesting session are exempt. When nothing can be
+turn or file lock, and the requesting session are exempt. When nothing can be
 evicted, the request fails with the capacity `503`.
 
 ```text
 <prefix>:session:<sid>               turns                 idle TTL
-<prefix>:reports:<sid>:index         report metadata       idle TTL
-<prefix>:report:<sid>:<fid>          one report's content  idle TTL
+<prefix>:reports:<sid>:index         file metadata         idle TTL
+<prefix>:report:<sid>:<fid>          one file's content    idle TTL
 <prefix>:sessions:lru                sid -> last access    shared, no TTL
 <prefix>:sessions:bytes              sid fields -> bytes   shared, no TTL
 ```
 
 Keys can still disappear outside the app's control, through expiry or an
 `allkeys-*` Redis eviction policy. A missing session key is a missing session
-(`404`), and its leftover report keys are purged. A missing report index lists
-no files, and a missing report content key is treated as a deleted report: it
+(`404`), and its leftover file keys are purged. A missing file index lists
+no files, and a missing file content key is treated as a deleted file: it
 is dropped from the index, a message attaching it returns `404`, and export
 omits it.
 
@@ -562,10 +562,10 @@ flowchart TD
     UUID --> Backend{Configured backend}
     Backend -->|Memory| Record[Create bounded deque and thread lock]
     Backend -->|Redis| RedisRecord[Atomically claim namespaced Redis key]
-    Message[Submit message and authorized reports] --> Lookup[Look up session]
+    Message[Submit message and authorized files] --> Lookup[Look up session]
     Lookup --> Lock[Acquire local or distributed session lock]
     Lock --> History[Flatten retained complete turns]
-    History --> Agent[Run selected agent with history, session ID, and reports]
+    History --> Agent[Run selected agent with history, session ID, and files]
     Agent --> Pair[Create user and assistant pair]
     Pair --> Append[Append atomically]
     Append --> Trim{Retention bound exceeded?}
@@ -598,17 +598,17 @@ closed. OCR is not performed.
 The `ReportStore` boundary has in-memory and Redis implementations. Both retain
 immutable original bytes, extracted text, PDF page boundaries, and public
 metadata under the owning application session. `RedisReportStore` keeps a
-metadata index per session and one integrity-checked content key per report,
+metadata index per session and one integrity-checked content key per file,
 and protects mutations with a per-session distributed lock. Listing reads only
 the index, and a message reads only the content of the file it attaches;
-concurrent content loads are bounded by `report_load_concurrency`. Missing and cross-session IDs produce the
-same public error so callers cannot discover another session's files. Listing
-returns only owned metadata in upload order. Deletion removes the complete
-stored file and releases that session's capacity; it does not rewrite prior
-conversation messages or traces. A message already running from a resolved
-immutable report snapshot can finish after deletion. Redis reports survive
-application restarts and are shared between workers while Redis is available;
-in-memory reports disappear on process restart.
+concurrent content loads are bounded by `report_load_concurrency`. Missing and
+cross-session IDs produce the same public error so callers cannot discover
+another session's files. Listing returns only owned metadata in upload order.
+Deletion removes the complete stored file and releases that session's capacity;
+it does not rewrite prior conversation messages or traces. A message already
+running from a resolved immutable snapshot of its files can finish after
+deletion. Redis-held files survive application restarts and are shared between
+workers while Redis is available; in-memory files disappear on process restart.
 
 ```mermaid
 flowchart TD
@@ -680,7 +680,7 @@ non-sensitive failures.
 
 ```mermaid
 flowchart TD
-    Turn[Message, history, and authorized reports] --> Inspect[Record inspect_input step]
+    Turn[Message, history, and authorized files] --> Inspect[Record inspect_input step]
     Inspect --> Request[Build CoordinatorRequest]
     Request --> Provider{Coordinator provider}
     Provider -->|Malformed once| Repair[Schema feedback]
@@ -892,14 +892,14 @@ a reply the app rejects after a successful API call.
 
 The knowledge base is a versioned JSON corpus of 49 independently citable
 chunks from 14 synthetic Northstar policy documents. It is immutable during an
-application run. Version 3 keeps the related policies with overlapping terminology,
-exceptions, thresholds, and cross-policy dependencies, so semantic retrieval
-faces meaningful alternatives. It also splits the sick leave, expense claims,
-and travel policies so that each checkable rule sits in its own passage. Those
-three documents have an effective date of 2026-12-01, and their passage IDs
-were renumbered when the corpus version changed. The remote work equipment
-policy shares that date, because its claim rule now defers to the expense
-claims policy.
+application run. Version 3 keeps the related policies with overlapping
+terminology, exceptions, thresholds, and cross-policy dependencies, so semantic
+retrieval faces meaningful alternatives. It also splits the sick leave, expense
+claims, and travel policies so that each checkable rule sits in its own
+passage. Those three documents have an effective date of 2026-12-01, and their
+passage IDs were renumbered when the corpus version changed. The remote work
+equipment policy shares that date, because its claim rule now defers to the
+expense claims policy.
 
 Each chunk's title and text are encoded with the pinned SentenceTransformer:
 
@@ -1370,7 +1370,7 @@ excluded from `make ci`.
   worker thread. The async connection pool is bound to one event loop, so the
   application lifespan opens it and closes it with `aclose()` at shutdown; a
   store used outside the lifespan reports itself unavailable unless a client
-  was injected. Only the CPU-bound JSON and base64 encoding of report payloads
+  was injected. Only the CPU-bound JSON and base64 encoding of file payloads
   still runs in a worker thread. A turn cancelled in the instant between Redis
   granting the lock and the client recording it can leave the lock held until
   its TTL (`redis_lock_timeout_seconds`, 30 minutes by default).
@@ -1388,9 +1388,9 @@ excluded from `make ci`.
   the longest-idle sessions are removed and their users start new sessions.
   Eviction requires a single Redis node; Redis Cluster is not supported. A
   session key that disappears in the instant between an upload's ownership
-  check and its write can leave report keys behind; they expire with the idle
+  check and its write can leave file keys behind; they expire with the idle
   TTL.
-- The in-memory report backend loses uploads on restart. Redis makes original
+- The in-memory file backend loses uploads on restart. Redis makes original
   bytes, metadata, extracted text, and PDF page boundaries persistent and
   worker-shared, but Redis operation, data protection, retention, and backup
   remain deployment responsibilities. The delete endpoint removes current

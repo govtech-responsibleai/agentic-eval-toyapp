@@ -26,6 +26,7 @@ from agentic_eval_toyapp.models import (
     AgentTurnStatus,
     AnswerAction,
     SessionMessageResponse,
+    TerminationReason,
 )
 from agentic_eval_toyapp.providers import (
     OpenAIChatGenerationProvider,
@@ -43,6 +44,7 @@ from trace_cases.models import (
     CaseVariant,
     ControlledCase,
     GroundTruthLabel,
+    RenameToolCall,
     ReplaceAnswerMarkdown,
     Seam,
     TraceCaseRun,
@@ -285,6 +287,15 @@ def evaluate_controlled_turn(
             and not result.citations
         ):
             failures.append("the final answer is not the controlled answer")
+    if (
+        isinstance(alteration, RenameToolCall)
+        and result.termination_reason is TerminationReason.PROVIDER_ERROR
+    ):
+        # A renamed call whose arguments the new tool rejects ends the turn
+        # with a provider error, which is not the routing the case intended.
+        failures.append(
+            "the turn ended in a provider error, so the renamed call may have been rejected"
+        )
     return not failures, tuple(failures)
 
 

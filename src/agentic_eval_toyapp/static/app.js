@@ -608,6 +608,8 @@ function formatLocator(locator) {
   }
   // A plain text file has no headings, so its one block is named "Document".
   // An image is transcribed into one block named "Transcription".
+  // A Markdown file's text before its first heading also gets this name, and
+  // the locator cannot tell the two apart, so "whole file" is the safe label.
   if (locator.section === "Document") {
     return "whole file";
   }
@@ -686,6 +688,10 @@ function renderCitations(values, sourceIds) {
     } else {
       const link = createTextElement("a", value, "citation-link");
       link.href = policyHref(value);
+      link.setAttribute(
+        "aria-label",
+        `Open ${value} on the Policies page. This passage was not among the retrieved sources.`,
+      );
       item.append(link);
     }
     citations.append(item);

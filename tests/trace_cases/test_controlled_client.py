@@ -669,6 +669,34 @@ async def test_rename_tool_call_requires_live_name() -> None:
     assert identity.captures[0].altered is False
 
 
+@pytest.mark.anyio
+async def test_a_repaired_coordinator_call_clears_the_earlier_wrong_name() -> None:
+    """The coordinator repairs an invalid first call, so only the last name counts."""
+    wrong = ToolCallCompletion(
+        name="answer",
+        arguments="{}",
+        diagnostics=CompletionDiagnostics(finish_reason="tool_calls"),
+    )
+    repaired = ToolCallCompletion(
+        name="route_mc_review",
+        arguments='{"task":"Review"}',
+        diagnostics=CompletionDiagnostics(finish_reason="tool_calls"),
+    )
+    client = _client(
+        _ScriptedDelegate(wrong, repaired),
+        Seam.COORDINATOR_ACTION,
+        RenameToolCall(from_name="route_mc_review", to_name="route_expense_review"),
+    )
+
+    await _coordinator_call(client)
+    assert len(client.precondition_failures) == 1
+    renamed = await _coordinator_call(client)
+
+    assert renamed.name == "route_expense_review"
+    assert client.alteration_applied is True
+    assert client.precondition_failures == ()
+
+
 async def _transcribe(
     client: ControlledStructuredCompletionClient,
 ) -> StructuredCompletion:

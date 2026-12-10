@@ -141,6 +141,9 @@ def normalise_image(
             _request_reduced_jpeg_decode(image, max_edge)
             image.load()
             rgb = _flatten_to_rgb(ImageOps.exif_transpose(image))
+        rgb.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
+        buffer = io.BytesIO()
+        rgb.save(buffer, format="JPEG", quality=JPEG_QUALITY)
     except (UnsupportedReportTypeError, ReportTooLargeError):
         raise
     except UnidentifiedImageError as error:
@@ -151,9 +154,6 @@ def normalise_image(
         raise ReportTooLargeError("image exceeds the pixel limit") from error
     except Exception as error:
         raise ReportProcessingError("image could not be read") from error
-    rgb.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
-    buffer = io.BytesIO()
-    rgb.save(buffer, format="JPEG", quality=JPEG_QUALITY)
     return NormalisedImage(
         data=buffer.getvalue(),
         media_type=AttachmentMediaType.JPEG,

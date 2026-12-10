@@ -793,7 +793,7 @@ async def _handle_session_read_only(
     )
 
 
-async def _handle_report_store_unavailable(
+async def _handle_attachment_store_unavailable(
     _request: Request, _error: Exception
 ) -> JSONResponse:
     return _public_error(
@@ -803,7 +803,7 @@ async def _handle_report_store_unavailable(
     )
 
 
-async def _handle_report_store_busy(
+async def _handle_attachment_store_busy(
     _request: Request, _error: Exception
 ) -> JSONResponse:
     return _public_error(
@@ -886,7 +886,7 @@ async def _handle_request_validation_error(
             code="too_many_attachments",
             level=logging.WARNING,
         )
-        return await _handle_report_attachment_limit(request, error)
+        return await _handle_attachment_limit(request, error)
     return _public_error(
         status_code=422,
         code="invalid_request",
@@ -894,7 +894,7 @@ async def _handle_request_validation_error(
     )
 
 
-async def _handle_report_not_found(
+async def _handle_attachment_not_found(
     _request: Request, _error: Exception
 ) -> JSONResponse:
     return _public_error(
@@ -904,7 +904,7 @@ async def _handle_report_not_found(
     )
 
 
-async def _handle_unsupported_report_type(
+async def _handle_unsupported_attachment_type(
     _request: Request, _error: Exception
 ) -> JSONResponse:
     return _public_error(
@@ -914,7 +914,7 @@ async def _handle_unsupported_report_type(
     )
 
 
-async def _handle_report_too_large(
+async def _handle_attachment_too_large(
     _request: Request, _error: Exception
 ) -> JSONResponse:
     return _public_error(
@@ -924,7 +924,7 @@ async def _handle_report_too_large(
     )
 
 
-async def _handle_report_processing_error(
+async def _handle_attachment_processing_error(
     _request: Request, _error: Exception
 ) -> JSONResponse:
     return _public_error(
@@ -990,7 +990,7 @@ async def _handle_transcription_unavailable(
     )
 
 
-async def _handle_report_capacity_error(
+async def _handle_attachment_capacity_error(
     _request: Request, _error: Exception
 ) -> JSONResponse:
     return _public_error(
@@ -1000,7 +1000,7 @@ async def _handle_report_capacity_error(
     )
 
 
-async def _handle_report_attachment_limit(
+async def _handle_attachment_limit(
     _request: Request, _error: Exception
 ) -> JSONResponse:
     return _public_error(
@@ -1176,6 +1176,12 @@ def create_app(
         """Validate, normalise and transcribe one image; nothing is stored here."""
         filename = file.filename or ""
         try:
+            # A full session refuses the file anyway, so the check comes before
+            # the decode slot and the model call are spent on it. The store
+            # stays the final authority when the file is added.
+            stored = await resolved_report_store.list_for_session(session_id)
+            if len(stored) >= resolved_report_store.max_reports_per_session:
+                raise ReportCapacityError("session report capacity reached")
             content = await file.read(resolved_report_processor.max_image_bytes + 1)
             image = await to_thread.run_sync(
                 partial(
@@ -1189,11 +1195,6 @@ def create_app(
         finally:
             await file.close()
         display_name = sanitise_filename(filename)
-        # A full session would refuse the file after transcription, so the
-        # check comes first to avoid spending a model call on it.
-        stored = await resolved_report_store.list_for_session(session_id)
-        if len(stored) >= resolved_report_store.max_reports_per_session:
-            raise ReportCapacityError("session report capacity reached")
         transcription = await transcribe_image(session_id, display_name, image)
         return processed_from_transcription(
             filename=display_name,
@@ -1289,15 +1290,17 @@ def create_app(
         RequestValidationError,
         _handle_request_validation_error,
     )
-    application.add_exception_handler(ReportNotFoundError, _handle_report_not_found)
+    application.add_exception_handler(ReportNotFoundError, _handle_attachment_not_found)
     application.add_exception_handler(
         ReportStoreUnavailableError,
-        _handle_report_store_unavailable,
+        _handle_attachment_store_unavailable,
     )
-    application.add_exception_handler(ReportStoreBusyError, _handle_report_store_busy)
+    application.add_exception_handler(
+        ReportStoreBusyError, _handle_attachment_store_busy
+    )
     application.add_exception_handler(
         UnsupportedReportTypeError,
-        _handle_unsupported_report_type,
+        _handle_unsupported_attachment_type,
     )
     # Subclasses are matched before their bases, so these refine the handlers
     # for unsupported types and processing failures.
@@ -1311,18 +1314,18 @@ def create_app(
     application.add_exception_handler(
         TranscriptionUnavailableError, _handle_transcription_unavailable
     )
-    application.add_exception_handler(ReportTooLargeError, _handle_report_too_large)
+    application.add_exception_handler(ReportTooLargeError, _handle_attachment_too_large)
     application.add_exception_handler(
         ReportProcessingError,
-        _handle_report_processing_error,
+        _handle_attachment_processing_error,
     )
     application.add_exception_handler(
         ReportCapacityError,
-        _handle_report_capacity_error,
+        _handle_attachment_capacity_error,
     )
     application.add_exception_handler(
         ReportAttachmentLimitError,
-        _handle_report_attachment_limit,
+        _handle_attachment_limit,
     )
 
     def render_browser_client(request: Request) -> Response:
@@ -1424,7 +1427,7 @@ def create_app(
             report_store_check = ReadinessCheck(
                 name="report_store",
                 status=CheckStatus.FAIL,
-                detail="configured report store is unavailable",
+                detail="configured file store is unavailable",
             )
         memory_check: ReadinessCheck | None = None
         if session_store_ready and isinstance(resolved_store, RedisSessionStore):

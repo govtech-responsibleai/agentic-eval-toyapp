@@ -6,7 +6,7 @@ from collections.abc import Collection, Sequence
 
 from agentic_eval_toyapp.models import ValidationFinding, ValidationFindingCode
 
-_INLINE_CITATION_PATTERN = re.compile(r"\[([A-Z0-9-]+#\d+)\]")
+INLINE_CITATION_PATTERN = re.compile(r"\[([A-Z0-9-]+#\d+)\]")
 
 
 def citation_findings(
@@ -49,7 +49,7 @@ def citation_findings(
                 citation_ids=missing_citations,
             )
         )
-    inline_citations = set(_INLINE_CITATION_PATTERN.findall(markdown))
+    inline_citations = set(INLINE_CITATION_PATTERN.findall(markdown))
     if inline_citations != declared_citations:
         findings.append(
             ValidationFinding(

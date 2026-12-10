@@ -976,11 +976,22 @@ def test_mc_prompt_leaves_definitions_without_results() -> None:
     assert "do not give rule results for them" in prompt
 
 
+def test_mc_prompt_asks_for_dates_instead_of_guessing_relative_ones() -> None:
+    """The MC prompt asks one question when the dates are only relative."""
+    prompt = " ".join(load_review_prompt(MC_REVIEW_PROFILE).split())
+
+    assert (
+        'has given only relative dates such as "last week", and a rule depends '
+        "on it, ask one clarifying question."
+    ) in prompt
+
+
 def test_expense_prompt_has_its_own_rules() -> None:
     prompt = load_review_prompt(EXPENSE_REVIEW_PROFILE)
+    flattened = " ".join(prompt.split())
 
     assert "expense claim review specialist" in prompt
-    assert "Never convert currencies." in prompt
+    assert "Never convert currencies." in flattened
     assert "[EXPENSE-001#1]" in prompt
     assert "Sick Leave" not in prompt
 

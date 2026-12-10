@@ -28,7 +28,7 @@ def _pair(bundle: MetricBundle) -> tuple[ControlledCase, ControlledCase]:
 
 
 def test_every_metric_has_one_pair() -> None:
-    assert set(EXPECTED_SEAMS) <= set(supported_metrics())
+    assert set(supported_metrics()) == set(EXPECTED_SEAMS)
     for metric in EXPECTED_SEAMS:
         assert len(load_metric_bundle(metric).cases.cases) == 2
 

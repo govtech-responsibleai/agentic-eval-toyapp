@@ -49,36 +49,34 @@ For component boundaries, data flows, and technical design, see
 ## Using the browser
 
 The page creates a session automatically and puts its UUID in the browser URL
-as `/session/{session_id}`.
-Reloading or opening that URL restores the retained public conversation.
-**New session** starts an independent conversation and updates the URL. If a
-shared session is unavailable, the page states that it is unavailable and
-creates a replacement. With Redis selected, session URLs remain usable across
-application restarts while the Redis data remains available. Their uploaded
-files also remain available. With the default in-memory stores, both remain
-process-local.
-Enter submits a message and Shift+Enter inserts a newline. Refreshing or
-starting a new session returns the page and panel scroll positions to the top.
-Assistant replies render sanitized Markdown; your messages remain literal
-text.
+as `/session/{session_id}`. Reloading or opening that URL restores the retained
+public conversation. **New session** starts an independent conversation and
+updates the URL. If a shared session is unavailable, the page states that it is
+unavailable and creates a replacement. With Redis selected, session URLs remain
+usable across application restarts while the Redis data remains available.
+Their uploaded files also remain available. With the default in-memory stores,
+both remain process-local. Enter submits a message and Shift+Enter inserts a
+newline. Refreshing or starting a new session returns the page and panel scroll
+positions to the top. Assistant replies render sanitized Markdown; your
+messages remain literal text.
 
 In the default coordinator mode, use the paperclip beside **Send message** to
 upload a `.txt`, `.md`, or text-based `.pdf` file, or a `.png`, `.jpg`,
-`.jpeg`, `.webp` or `.gif` image. You can choose several files at once or
-drag and drop them onto the message box. A session can hold several files, but
-a message carries at most one. An image is transcribed once when it is
-uploaded, and its transcription is used as its text. HEIC images are not
-supported. The **Session file(s)** panel lists
-uploaded files; its `?` icon explains selection. Uploading stores the original
-bytes, metadata, and extracted text but does not contact an agent or send a
-message. Select one stored file to include it in messages. Once a file is selected, the
-other files are greyed out until you deselect it. The selection remains active
-across turns until you deselect or delete the file, or start a new session. After a page
-reload, choose the file again from the restored list. The list and selected
-styling show file state without success notices; upload progress and errors
-remain visible. Delete removes stored content from this session, but not
-answers or traces already produced from it. The file panel and paperclip are
-hidden in standalone policy-only RAG mode.
+`.jpeg`, `.webp` or `.gif` image. You can choose several files at once or drag
+and drop them onto the message box. A session can hold several files, but a
+message carries at most one. An image is transcribed once when it is uploaded,
+and its transcription is used as its text. HEIC images are not supported. The
+**Session file(s)** panel lists uploaded files; its `?` icon explains
+selection. Uploading stores the original bytes, metadata, and extracted text
+but does not contact an agent or send a message. Select one stored file to
+include it in messages. Once a file is selected, the other files are greyed out
+until you deselect it. The selection remains active across turns until you
+deselect or delete the file, or start a new session. After a page reload,
+choose the file again from the restored list. The list and selected styling
+show file state without success notices; upload progress and errors remain
+visible. Delete removes stored content from this session, but not answers or
+traces already produced from it. The file panel and paperclip are hidden in
+standalone policy-only RAG mode.
 
 The default upload limit is 5 MiB per file, with separate limits of 50 PDF
 pages and 100,000 extracted characters, and a session can hold up to 10 files
@@ -90,15 +88,19 @@ To choose a different file, deselect the selected one first.
 ### Sample files
 
 The chat page lists ten sample files under **Sample files**: five MCs and five
-receipts, each as a text file and as a PNG image. Download one and upload it
-to try a review. Don't upload real MCs or receipts, as the page warns. They are
-served from `/static/samples/`, with a
-`manifest.json` that lists the file names.
+receipts, each as a text file and as a PNG image. Download one and upload it to
+try a review. Don't upload real MCs or receipts, as the page warns. They are
+served from `/static/samples/`, with a `manifest.json` that lists the file
+names.
 
 All names, clinics and merchants are invented. The expected review outcomes
 are kept only in `tests/fixtures/sample_expectations.json`, never in the
 samples. Run `make samples` to regenerate the files from
 `scripts/generate_samples.py`.
+
+The public holiday list in `SICK-001#5` covers 25 December 2026 to 27 December
+2027. If you make your own MC, use dates inside that range, because no public
+holidays are listed outside it.
 
 For each completed turn, the right panel shows:
 

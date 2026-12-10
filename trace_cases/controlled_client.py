@@ -7,11 +7,11 @@ is traced and captured.
 """
 
 import json
-import re
 from collections.abc import Callable, Collection
 from contextlib import AbstractContextManager
 from typing import Any, Protocol, cast
 
+from agentic_eval_toyapp.citation_validation import INLINE_CITATION_PATTERN
 from agentic_eval_toyapp.models import RuleOutcome
 from agentic_eval_toyapp.providers import (
     ChatCompletionClient,
@@ -30,8 +30,8 @@ from trace_cases.models import (
     SetRuleOutcomes,
 )
 
-# Matches the inline citation form that the app's citation check looks for.
-_INLINE_CITATION_PATTERN = re.compile(r"\[([A-Z0-9-]+#\d+)\]")
+# Recorded when a coordinator call does not name the tool to be renamed.
+_WRONG_TOOL_NAME_FAILURE = "the live coordinator call did not name the expected tool"
 
 # Observation names are set by the application's own model calls.
 SEAM_BY_OBSERVATION: dict[str, Seam] = {
@@ -396,6 +396,11 @@ class ControlledStructuredCompletionClient:
             self._seam_produced_answer = True
         if isinstance(alteration, RenameToolCall) and self._in_seam(observation_name):
             if original.name == alteration.from_name:
+                # The coordinator repairs an invalid first call with a second
+                # one, so a correct name now means the earlier wrong name was
+                # not the final routing decision.
+                while _WRONG_TOOL_NAME_FAILURE in self._failures:
+                    self._failures.remove(_WRONG_TOOL_NAME_FAILURE)
                 self._applied = True
                 if alteration.to_name != original.name:
                     effective = ToolCallCompletion(
@@ -404,9 +409,7 @@ class ControlledStructuredCompletionClient:
                         diagnostics=original.diagnostics,
                     )
             else:
-                self._failures.append(
-                    "the live coordinator call did not name the expected tool"
-                )
+                self._failures.append(_WRONG_TOOL_NAME_FAILURE)
         return self._trace_tool_call(observation, original, effective)
 
     def _trace_tool_call(
@@ -494,7 +497,7 @@ class ControlledStructuredCompletionClient:
         # list is rebuilt from the replacement Markdown. Otherwise the app
         # would flag a declaration mismatch that the harness introduced.
         inline = list(
-            dict.fromkeys(_INLINE_CITATION_PATTERN.findall(alteration.markdown))
+            dict.fromkeys(INLINE_CITATION_PATTERN.findall(alteration.markdown))
         )
         unretrieved = sorted(set(inline) - self._retrieved_ids)
         if unretrieved:

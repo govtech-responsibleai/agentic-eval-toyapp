@@ -833,7 +833,7 @@ class RedisReportStore:
         """Describe Redis persistence without exposing its connection URL."""
         return (
             "Redis reachable; retains original and extracted content for up to "
-            f"{self.max_reports_per_session} reports per session"
+            f"{self.max_reports_per_session} files per session"
         )
 
     async def open(self) -> None:

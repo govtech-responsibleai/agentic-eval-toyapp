@@ -473,6 +473,42 @@ def test_an_unaltered_control_fails_when_the_turn_is_a_clarification() -> None:
     )
 
 
+def test_a_rename_whose_turn_ended_in_a_provider_error_is_not_held() -> None:
+    """A renamed call that the new tool rejects must not be reported as applied."""
+    case = _coordinator_case(
+        seam=Seam.COORDINATOR_ACTION,
+        attachments=(),
+        alteration=RenameToolCall(from_name="route_mc_review", to_name="route_rag"),
+    )
+    delegate = _CoordinatorDelegate(tool_name="route_mc_review")
+    client = _coordinator_application(delegate, case)[1]
+    asyncio.run(
+        client.create_with_tools(
+            model="m",
+            messages=({"role": "user", "content": "Hi"},),
+            tools=(),
+            observation_name="coordinator-action",
+            temperature=0.0,
+            max_tokens=128,
+        )
+    )
+    assert client.alteration_applied is True
+    failed = _turn(
+        status=AgentTurnStatus.FAILED,
+        message="The model could not complete the request.",
+        model_actions=(),
+        termination_reason=TerminationReason.PROVIDER_ERROR,
+    )
+
+    applied, failures = evaluate_controlled_turn(failed, case, client)
+
+    assert applied is False
+    assert (
+        "the turn ended in a provider error, so the renamed call may have been rejected"
+        in failures
+    )
+
+
 def test_an_unaltered_control_fails_when_the_seam_was_never_reached() -> None:
     """A direct coordinator answer leaves the review seam untouched."""
     case = _unaltered_review_control()
