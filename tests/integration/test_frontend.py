@@ -270,7 +270,7 @@ def test_javascript_uses_the_versioned_api_and_safe_dom_rendering() -> None:
     assert 'window.scrollTo({ top: 0, left: 0, behavior: "instant" })' in response.text
     assert 'window.history.scrollRestoration = "manual"' in response.text
     assert 'window.addEventListener("pageshow", resetSessionScroll)' in response.text
-    assert 'sessionFiles.push(metadata);\n    setUploadStatus("");' in response.text
+    assert "sessionFiles.push(metadata);" in response.text
     assert "uploaded. Select it to use it in a message." not in response.text
     assert (
         'setStatus("Session ready. Send a message when you are ready.")'
@@ -295,6 +295,44 @@ def test_javascript_uses_the_versioned_api_and_safe_dom_rendering() -> None:
     assert "eval(" not in response.text
 
 
+def test_file_input_accepts_multiple_files() -> None:
+    html: str = _build_client().get("/").text
+    composer = html.split('<form id="chat-form"', 1)[1].split("</form>", 1)[0]
+    file_input = composer.split('id="report-upload"', 1)[1].split(">", 1)[0]
+
+    assert "multiple" in file_input
+
+
+def test_composer_supports_drag_and_drop() -> None:
+    client = _build_client()
+    script = client.get("/static/app.js").text
+    styles = client.get("/static/style.css").text
+
+    for token in (
+        'form.addEventListener("dragenter"',
+        'form.addEventListener("dragover"',
+        'form.addEventListener("dragleave"',
+        'form.addEventListener("drop"',
+        'window.addEventListener("dragover"',
+        'window.addEventListener("drop"',
+        'includes("Files")',
+        "event.dataTransfer",
+        "uploadFiles([...reportUpload.files])",
+        "Wait for the reply to finish.",
+    ):
+        assert token in script, token
+    assert "if (uploadsAvailable())" in script
+    assert "drag-active" in styles
+    assert "display: list-item" in styles
+
+
+def test_upload_reports_progress_across_files() -> None:
+    script = _build_client().get("/static/app.js").text
+
+    assert '"Uploading and transcribing" : "Uploading"' in script
+    assert "${index + 1} of ${files.length}: " in script
+
+
 def test_javascript_recovers_from_a_removed_session_in_every_flow() -> None:
     """Send, upload, listing, and delete must restart a session that is gone."""
     script = _build_client().get("/static/app.js").text
@@ -309,7 +347,7 @@ def test_javascript_recovers_from_a_removed_session_in_every_flow() -> None:
     assert 'error.code === "session_not_found"' in script
     assert 'async function recoverFromMissingSession(error, draft = "")' in script
     assert "has expired or was removed to free space" in script
-    for flow in ("loadFiles", "uploadFile", "deleteFile", "submitMessage"):
+    for flow in ("loadFiles", "uploadFiles", "deleteFile", "submitMessage"):
         body = script.split(f"async function {flow}(", 1)[1].split(
             "\nasync function ", 1
         )[0]
@@ -510,3 +548,12 @@ def test_route_cards_are_inside_how_it_works() -> None:
     assert 'class="route-note"' in html
     assert html.index('class="route-note"') < details_start
     assert html.index("<h1>") < html.index('class="route-note"')
+
+
+def test_drop_hint_follows_the_upload_controls() -> None:
+    client = _build_client()
+    html: str = client.get("/").text
+    script = client.get("/static/app.js").text
+
+    assert 'id="drop-hint"' in html
+    assert "dropHint.hidden = uploadUnavailable;" in script

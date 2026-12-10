@@ -155,6 +155,7 @@
             <div class="form-footer">
               <p id="app-status" class="app-status" role="status" aria-live="polite">Initialising a new session…</p>
               <div class="composer-actions">
+                <span id="drop-hint" class="drop-hint" aria-hidden="true" hidden>or drop files here</span>
                 <span id="upload-control" class="tooltip-anchor" hidden>
                   <button
                     id="upload-report-button"
@@ -172,7 +173,7 @@
                     Choose a text, Markdown, PDF or image file, such as an MC or a receipt
                   </span>
                 </span>
-                <input id="report-upload" type="file" accept=".txt,.md,.pdf,.png,.jpg,.jpeg,.webp,.gif" hidden disabled>
+                <input id="report-upload" type="file" accept=".txt,.md,.pdf,.png,.jpg,.jpeg,.webp,.gif" multiple hidden disabled>
                 <button id="send-message" class="primary-button" type="submit" disabled>
                   Send message
                 </button>

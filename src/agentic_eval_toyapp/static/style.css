@@ -1117,6 +1117,22 @@ h3 {
   margin-left: auto;
 }
 
+.drop-hint[hidden] {
+  display: none;
+}
+
+.drop-hint {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.message-form.drag-active {
+  border-radius: 12px;
+  outline: 2px dashed var(--primary);
+  outline-offset: 4px;
+  background: var(--primary-soft);
+}
+
 .upload-button {
   display: grid;
   width: 42px;
@@ -1465,6 +1481,10 @@ h3 {
 }
 
 @media (max-width: 560px) {
+  .drop-hint {
+    display: none;
+  }
+
   .site-header {
     padding-right: 1rem;
     padding-left: 1rem;
@@ -1677,6 +1697,9 @@ h3 {
 }
 
 .policy-document > summary {
+  /* Safari drops the marker onto its own line next to an inline heading unless
+     the summary stays a list item. */
+  display: list-item;
   padding: 0.6rem 0;
   cursor: pointer;
 }

@@ -35,6 +35,7 @@ const executionSteps = document.querySelector("#execution-steps");
 const reportReferences = document.querySelector("#report-references");
 const filesPanel = document.querySelector("#files-panel");
 const uploadControl = document.querySelector("#upload-control");
+const dropHint = document.querySelector("#drop-hint");
 const uploadButton = document.querySelector("#upload-report-button");
 const reportUpload = document.querySelector("#report-upload");
 const uploadedFiles = document.querySelector("#uploaded-files");
@@ -125,6 +126,7 @@ function updateControls() {
   uploadWarning.hidden = filesPanel.hidden;
   uploadButton.disabled = uploadUnavailable;
   reportUpload.disabled = uploadUnavailable;
+  dropHint.hidden = uploadUnavailable;
   for (const button of uploadedFiles.querySelectorAll("button")) {
     button.disabled = unavailable || fileOperationInProgress;
   }
@@ -292,35 +294,79 @@ async function loadFiles() {
   renderFiles();
 }
 
-async function uploadFile() {
-  const file = reportUpload.files?.[0];
-  if (!file || sessionId === null || fileOperationInProgress) {
+async function uploadFiles(files) {
+  if (files.length === 0 || sessionId === null || fileOperationInProgress) {
     return;
   }
   fileOperationInProgress = true;
   updateControls();
-  const isImage = file.type.startsWith("image/");
-  setUploadStatus(isImage ? `Uploading and transcribing ${file.name}…` : `Uploading ${file.name}…`);
-  const body = new FormData();
-  body.append("file", file);
+  const failures = [];
   try {
-    const metadata = await fileRequest(`/sessions/${sessionId}/files`, {
-      method: "POST",
-      body,
-    });
-    sessionFiles.push(metadata);
-    setUploadStatus("");
-    renderFiles();
-  } catch (error) {
-    if (await recoverFromMissingSession(error)) {
-      return;
+    for (const [index, file] of files.entries()) {
+      const isImage = file.type.startsWith("image/");
+      const action = isImage ? "Uploading and transcribing" : "Uploading";
+      const progress = files.length > 1 ? `${index + 1} of ${files.length}: ` : "";
+      setUploadStatus(`${action} ${progress}${file.name}…`);
+      const body = new FormData();
+      body.append("file", file);
+      try {
+        const metadata = await fileRequest(`/sessions/${sessionId}/files`, {
+          method: "POST",
+          body,
+        });
+        sessionFiles.push(metadata);
+        renderFiles();
+      } catch (error) {
+        if (await recoverFromMissingSession(error)) {
+          return;
+        }
+        // One bad file must not stop the rest of the batch.
+        failures.push(`${file.name}: ${error.message}`);
+      }
     }
-    setUploadStatus(error.message, true);
+    setUploadStatus(failures.join("; "), failures.length > 0);
   } finally {
     reportUpload.value = "";
     fileOperationInProgress = false;
     updateControls();
   }
+}
+
+function dragCarriesFiles(event) {
+  return Array.from(event.dataTransfer?.types ?? []).includes("Files");
+}
+
+let dragDepth = 0;
+
+function uploadsAvailable() {
+  return sessionId !== null && !reportUpload.disabled && !filesPanel.hidden;
+}
+
+function clearDragActive() {
+  dragDepth = 0;
+  form.classList.remove("drag-active");
+}
+
+function handleFileDrop(event) {
+  event.preventDefault();
+  const files = Array.from(event.dataTransfer?.files ?? []);
+  clearDragActive();
+  if (files.length === 0) {
+    return;
+  }
+  if (fileOperationInProgress) {
+    setUploadStatus("Wait for the current upload to finish.", true);
+    return;
+  }
+  if (requestInProgress) {
+    setUploadStatus("Wait for the reply to finish.", true);
+    return;
+  }
+  if (!uploadsAvailable()) {
+    setUploadStatus("File uploads aren't available right now.", true);
+    return;
+  }
+  uploadFiles(files);
 }
 
 async function deleteFile(file) {
@@ -920,7 +966,49 @@ document.addEventListener("keydown", (event) => {
 exportButton.addEventListener("click", exportSession);
 langfuseButton.addEventListener("click", openInLangfuse);
 uploadButton.addEventListener("click", () => reportUpload.click());
-reportUpload.addEventListener("change", uploadFile);
+reportUpload.addEventListener("change", () => uploadFiles([...reportUpload.files]));
+form.addEventListener("dragenter", (event) => {
+  if (dragCarriesFiles(event)) {
+    event.preventDefault();
+    dragDepth += 1;
+    if (uploadsAvailable()) {
+      form.classList.add("drag-active");
+    }
+  }
+});
+form.addEventListener("dragover", (event) => {
+  if (dragCarriesFiles(event)) {
+    event.preventDefault();
+    if (uploadsAvailable()) {
+      form.classList.add("drag-active");
+    }
+  }
+});
+form.addEventListener("dragleave", (event) => {
+  if (dragCarriesFiles(event)) {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) {
+      form.classList.remove("drag-active");
+    }
+  }
+});
+form.addEventListener("drop", (event) => {
+  if (dragCarriesFiles(event)) {
+    handleFileDrop(event);
+  }
+});
+// Without these, dropping a file outside the composer makes the browser open it.
+window.addEventListener("dragover", (event) => {
+  if (dragCarriesFiles(event)) {
+    event.preventDefault();
+  }
+});
+window.addEventListener("drop", (event) => {
+  if (dragCarriesFiles(event)) {
+    event.preventDefault();
+    clearDragActive();
+  }
+});
 messageInput.addEventListener("input", updateControls);
 messageInput.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {

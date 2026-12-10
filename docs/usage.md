@@ -56,7 +56,8 @@ text.
 
 In the default coordinator mode, use the paperclip beside **Send message** to
 upload a `.txt`, `.md`, or text-based `.pdf` report, or a `.png`, `.jpg`,
-`.jpeg`, `.webp` or `.gif` image. An image is transcribed once when it is
+`.jpeg`, `.webp` or `.gif` image. You can choose several files at once or
+drag and drop them onto the message box. An image is transcribed once when it is
 uploaded, and its transcription is used as its text. The **Session file(s)** panel lists
 uploaded reports; its `?` icon explains selection. Uploading stores the original
 bytes, metadata, and extracted text but does not contact an agent or send a
