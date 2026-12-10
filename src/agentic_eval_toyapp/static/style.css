@@ -969,6 +969,31 @@ h3 {
   display: none;
 }
 
+.sample-files {
+  margin: 0.45rem 0 0;
+  color: var(--muted);
+  font-size: 0.76rem;
+  line-height: 1.45;
+}
+
+.sample-files[hidden] {
+  display: none;
+}
+
+.sample-files p {
+  margin: 0 0 0.2rem;
+  font-weight: 600;
+}
+
+.sample-files ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .uploaded-files {
   display: grid;
   align-content: start;

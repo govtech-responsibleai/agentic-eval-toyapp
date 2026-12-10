@@ -42,6 +42,7 @@ agentic-eval-toyapp/
 │   ├── __init__.py                           # Build-tool package marker
 │   ├── cache_embedding_model.py              # Image-build download and model-dimension validation
 │   ├── docker_smoke.py                       # Container readiness and deterministic RAG smoke test
+│   ├── generate_samples.py                   # Builds the sample MCs and receipts (`make samples`)
 │   └── load_test.py                          # Concurrent deployed session/message verification
 ├── trace_cases/
 │   ├── __init__.py                           # Isolated trace-generation harness package
@@ -86,6 +87,7 @@ agentic-eval-toyapp/
 │       ├── sessions.py                       # Event-loop-safe in-memory and Redis conversation stores
 │       ├── static/
 │       │   ├── app.js                        # Browser API client and sanitized Markdown rendering
+│       │   ├── samples/                      # Generated sample MCs and receipts, as text and PNG, with a manifest
 │       │   ├── style.css                     # Responsive panel layout and browser styling
 │       │   └── vendor/
 │       │       ├── README.md                 # Pinned browser bundle versions and checksums

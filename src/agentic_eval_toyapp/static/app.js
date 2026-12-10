@@ -41,6 +41,7 @@ const reportUpload = document.querySelector("#report-upload");
 const uploadedFiles = document.querySelector("#uploaded-files");
 const uploadStatus = document.querySelector("#upload-status");
 const uploadWarning = document.querySelector("#upload-warning");
+const sampleFiles = document.querySelector("#sample-files");
 const markdownRenderer = typeof window.markdownit === "function"
   ? window.markdownit({ html: false, linkify: true, breaks: false })
   : null;
@@ -124,6 +125,7 @@ function updateControls() {
   // The warning is shown whenever uploading is possible, so nobody can upload
   // without seeing it.
   uploadWarning.hidden = filesPanel.hidden;
+  sampleFiles.hidden = filesPanel.hidden;
   uploadButton.disabled = uploadUnavailable;
   reportUpload.disabled = uploadUnavailable;
   dropHint.hidden = uploadUnavailable;

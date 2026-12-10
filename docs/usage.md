@@ -77,6 +77,18 @@ at once; delete one to upload another. These values are configurable in
 can be selected for a message, and the page uses the same limit as the API.
 Selecting another file replaces the current selection.
 
+### Sample files
+
+The chat page lists ten sample files under **Sample files**: five MCs and five
+receipts, each as a text file and as a PNG image. Download one and upload it
+to try a review. They are served from `/static/samples/`, with a
+`manifest.json` that lists the file names.
+
+All names, clinics and merchants are invented. The expected review outcomes
+are kept only in `tests/fixtures/sample_expectations.json`, never in the
+samples. Run `make samples` to regenerate the files from
+`scripts/generate_samples.py`.
+
 For each completed turn, the right panel shows:
 
 - citations and retrieved candidate chunks;

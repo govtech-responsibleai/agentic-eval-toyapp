@@ -1,4 +1,4 @@
-.PHONY: help install run trace-cases-list trace-case docker-build docker-up docker-down docker-logs docker-smoke docker-smoke-run load-test lock-check lint lint-fix format format-check fix typecheck check test test-unit test-live test-model-live test-langfuse-live ci clean
+.PHONY: help install run trace-cases-list trace-case docker-build docker-up docker-down docker-logs docker-smoke docker-smoke-run load-test samples lock-check lint lint-fix format format-check fix typecheck check test test-unit test-live test-model-live test-langfuse-live ci clean
 
 PYTHON_SOURCES := src tests trace_cases scripts
 DOCKER_IMAGE ?= agentic-eval-toyapp:local
@@ -27,6 +27,7 @@ help:
 	@printf "  make docker-logs   Follow Compose service logs\n"
 	@printf "  make docker-smoke  Build and verify RAG, coordinator, browser assets, and restart\n"
 	@printf "  make load-test LOAD_TEST_URL=https://... [LOAD_TEST_USERS=60]  Run concurrent session/message flows\n"
+	@printf "  make samples       Regenerate the sample MCs and receipts\n"
 	@printf "  make lock-check    Check that the uv lockfile is current\n"
 	@printf "  make lint          Run Ruff lint checks\n"
 	@printf "  make lint-fix      Apply safe Ruff lint fixes\n"
@@ -84,6 +85,9 @@ load-test:
 		--base-url "$(LOAD_TEST_URL)" \
 		--users "$(LOAD_TEST_USERS)" \
 		--timeout-seconds "$(LOAD_TEST_TIMEOUT)"
+
+samples:
+	uv run python -m scripts.generate_samples
 
 lock-check:
 	uv lock --check

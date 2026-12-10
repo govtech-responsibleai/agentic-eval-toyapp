@@ -172,6 +172,18 @@ def test_upload_accepts_images_and_shows_warning() -> None:
     assert composer.index('id="upload-control"') < composer.index('id="upload-warning"')
 
 
+def test_chat_page_links_sample_files() -> None:
+    """The page lists a text and an image link for every synthetic sample."""
+    html: str = _build_client().get("/").text
+    sample_ids = [f"mc-0{n}" for n in range(1, 6)] + [
+        f"receipt-0{n}" for n in range(1, 6)
+    ]
+    for sample_id in sample_ids:
+        for extension in ("txt", "png"):
+            assert f'href="/static/samples/{sample_id}.{extension}"' in html
+    assert html.index('id="upload-control"') < html.index('id="sample-files"')
+
+
 def test_root_page_escapes_configuration_and_sets_browser_guards() -> None:
     """Configuration text must not become executable markup."""
     response: Response = _build_client(
