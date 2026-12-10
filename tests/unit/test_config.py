@@ -63,6 +63,7 @@ _SETTING_ENV_VARS = (
     "TOYAPP_UPLOAD_MAX_BYTES",
     "TOYAPP_UPLOAD_MAX_PDF_PAGES",
     "TOYAPP_UPLOAD_MAX_EXTRACTED_CHARACTERS",
+    "TOYAPP_UPLOAD_MAX_FILES_PER_SESSION",
     "TOYAPP_UPLOAD_MAX_REPORTS_PER_SESSION",
     "TOYAPP_MAX_PENDING_TURNS",
     "TOYAPP_LLM_MAX_REQUESTS_PER_MINUTE",
@@ -78,13 +79,26 @@ def isolate_settings_sources(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
         monkeypatch.delenv(variable, raising=False)
 
 
+def test_default_app_name_is_hr_assistant() -> None:
+    """The product is called the Northstar HR Assistant unless overridden."""
+    assert AppSettings().app_name == "Northstar HR Assistant"
+
+
+def test_old_reports_env_name_is_still_accepted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Existing .env files that use the old setting name keep working."""
+    monkeypatch.setenv("TOYAPP_UPLOAD_MAX_REPORTS_PER_SESSION", "7")
+
+    assert AppSettings().upload_max_files_per_session == 7
+
+
 def test_settings_defaults_select_the_live_runtime_without_storing_credentials() -> (
     None
 ):
     """Normal app traffic should default to live generation with no fake key."""
     settings = AppSettings()
 
-    assert settings.app_name == "Northstar Policy & Report Assistant"
     assert settings.host == "127.0.0.1"
     assert settings.port == 8000
     assert settings.log_level is LogLevel.INFO
@@ -124,7 +138,7 @@ def test_settings_defaults_select_the_live_runtime_without_storing_credentials()
     assert settings.upload_max_bytes == 5 * 1024 * 1024
     assert settings.upload_max_pdf_pages == 50
     assert settings.upload_max_extracted_characters == 100_000
-    assert settings.upload_max_reports_per_session == 10
+    assert settings.upload_max_files_per_session == 10
     assert settings.report_load_concurrency == 4
     assert settings.session_idle_ttl_seconds == 30 * 24 * 60 * 60
     assert settings.redis_memory_high_water == 0.75
@@ -171,7 +185,7 @@ def test_settings_load_prefixed_environment_variables(
     monkeypatch.setenv("TOYAPP_UPLOAD_MAX_BYTES", "4096")
     monkeypatch.setenv("TOYAPP_UPLOAD_MAX_PDF_PAGES", "25")
     monkeypatch.setenv("TOYAPP_UPLOAD_MAX_EXTRACTED_CHARACTERS", "50000")
-    monkeypatch.setenv("TOYAPP_UPLOAD_MAX_REPORTS_PER_SESSION", "15")
+    monkeypatch.setenv("TOYAPP_UPLOAD_MAX_FILES_PER_SESSION", "15")
 
     settings = AppSettings()
 
@@ -217,7 +231,7 @@ def test_settings_load_prefixed_environment_variables(
     assert settings.upload_max_bytes == 4096
     assert settings.upload_max_pdf_pages == 25
     assert settings.upload_max_extracted_characters == 50_000
-    assert settings.upload_max_reports_per_session == 15
+    assert settings.upload_max_files_per_session == 15
 
 
 def test_standalone_rag_mode_remains_explicitly_selectable(
@@ -361,8 +375,8 @@ def test_settings_reject_blank_required_text(field: str) -> None:
         ("upload_max_bytes", 0),
         ("upload_max_pdf_pages", 0),
         ("upload_max_extracted_characters", 0),
-        ("upload_max_reports_per_session", 0),
-        ("upload_max_reports_per_session", 101),
+        ("upload_max_files_per_session", 0),
+        ("upload_max_files_per_session", 101),
         ("max_pending_turns", 0),
         ("llm_max_requests_per_minute", 0),
         ("llm_max_concurrent_calls", 0),

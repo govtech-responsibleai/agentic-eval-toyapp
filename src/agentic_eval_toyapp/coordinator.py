@@ -419,7 +419,7 @@ class DeterministicCoordinatorGenerationProvider:
         if asks_for_review and message_terms & self._EXPENSE_TERMS:
             if not file_ids:
                 return CoordinatorClarifyAction(
-                    question="Please attach the receipts you'd like me to check."
+                    question="Please attach the receipt you'd like me to check."
                 )
             return CoordinatorRouteExpenseReviewAction(
                 task=request.user_message, file_ids=file_ids
@@ -433,13 +433,13 @@ class DeterministicCoordinatorGenerationProvider:
             return CoordinatorClarifyAction(
                 question=(
                     "What would you like help with: a Northstar policy question, "
-                    "or a check of an attached MC or receipts?"
+                    "or a check of an attached MC or receipt?"
                 )
             )
         return CoordinatorAnswerAction(
             markdown=(
                 "I can answer Northstar policy questions and check an attached MC "
-                "or receipts against policy."
+                "or receipt against policy."
             )
         )
 
@@ -894,14 +894,14 @@ class CoordinatorAgent:
         attachments: tuple[CoordinatorAttachment, ...],
     ) -> str:
         if not attachments:
-            return "Inspected text input with no report attachments."
+            return "Inspected text input with no attachments."
         details = ", ".join(
             f"{attachment.filename} ({attachment.file_id}, "
             f"{len(attachment.extracted_text)} characters)"
             for attachment in attachments
         )
         summary = (
-            f"Inspected text input with {len(attachments)} report "
+            f"Inspected text input with {len(attachments)} "
             f"{'attachment' if len(attachments) == 1 else 'attachments'}: {details}."
         )
         return summary if len(summary) <= 500 else f"{summary[:497]}..."

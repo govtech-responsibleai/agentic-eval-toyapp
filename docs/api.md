@@ -17,7 +17,7 @@ curl -s -X POST \
   | uv run python -m json.tool
 ```
 
-Upload a report without sending a chat message:
+Upload a file without sending a chat message:
 
 ```bash
 curl -s -X POST \
@@ -88,13 +88,13 @@ reviewed.
 ### Upload and attachment errors
 
 Errors use the standard `{"code": ..., "message": ...}` body. Limits and
-accepted types are listed in [Configuration](configuration.md#report-uploads).
+accepted types are listed in [Configuration](configuration.md#file-uploads).
 
 | Status | Code | Cause |
 |---|---|---|
 | 404 | `session_not_found` | The session does not exist, has expired, or was evicted |
 | 404 | `attachment_not_found` | The file ID is unknown, belongs to another session, or its content was removed |
-| 409 | `attachment_capacity_reached` | The session already holds the maximum number of reports |
+| 409 | `attachment_capacity_reached` | The session already holds the maximum number of files |
 | 409 | `session_read_only` | Uploads and deletes are refused for demo sessions |
 | 409 | `attachment_store_busy` | Another upload or delete on this session is in progress |
 | 413 | `attachment_too_large` | The file exceeds the byte, image pixel, PDF page, or extracted-character limit |
@@ -104,7 +104,7 @@ accepted types are listed in [Configuration](configuration.md#report-uploads).
 | 422 | `too_many_attachments` | A message attaches more than one file |
 | 503 | `server_busy` | The session store is at its memory budget and no idle session could be evicted, or an image upload found the admission cap full; retry after `Retry-After` |
 | 503 | `transcription_unavailable` | The model call that transcribes an image failed or returned an invalid reply; nothing is stored |
-| 503 | `attachment_store_unavailable` | The report store cannot be reached |
+| 503 | `attachment_store_unavailable` | The file store cannot be reached |
 
 Retrieve the retained public conversation:
 
@@ -130,8 +130,8 @@ the user from submitting additional turns.
 | `GET /ready` | Report initialised chat dependencies. |
 | `GET /api/v1/capabilities` | Advertise the available target features and actions. |
 | `POST /api/v1/sessions` | Create an empty conversation session in the configured store. Returns `503` `server_busy` with `Retry-After: 10` when the store's memory budget is full and no idle session can be evicted. |
-| `POST /api/v1/sessions/{session_id}/files` | Validate and retain one session-scoped report without invoking an agent. An image is transcribed by one model call first, under the same admission cap as messages. |
-| `GET /api/v1/sessions/{session_id}/files` | List safe metadata for that session's retained reports. |
-| `DELETE /api/v1/sessions/{session_id}/files/{file_id}` | Remove one owned report without changing past turns. |
+| `POST /api/v1/sessions/{session_id}/files` | Validate and retain one session-scoped file without invoking an agent. An image is transcribed by one model call first, under the same admission cap as messages. |
+| `GET /api/v1/sessions/{session_id}/files` | List safe metadata for that session's retained files. |
+| `DELETE /api/v1/sessions/{session_id}/files/{file_id}` | Remove one owned file without changing past turns. |
 | `POST /api/v1/sessions/{session_id}/messages` | Execute and retain one agent turn; the client waits for the reply. Returns `503` `server_busy` with `Retry-After: 10` when the admission cap is reached or the store's memory budget cannot fit the turn. |
 | `GET /api/v1/sessions/{session_id}` | Return the retained public conversation history. |

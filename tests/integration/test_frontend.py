@@ -58,7 +58,7 @@ def test_root_page_loads_with_accessible_controls() -> None:
         in response.text
     )
     assert "Execution details" in response.text
-    assert "Ask about policies or a report" in response.text
+    assert "Ask about policies or upload a file" in response.text
     assert 'id="files-panel"' in response.text
     assert response.text.index('id="files-panel"') < response.text.index(
         '<form id="chat-form"'
@@ -68,7 +68,8 @@ def test_root_page_loads_with_accessible_controls() -> None:
     assert 'id="uploaded-files"' in response.text
     assert 'id="upload-status"' in response.text
     assert 'id="execution-steps"' in response.text
-    assert 'id="report-references"' in response.text
+    assert 'id="report-references"' not in response.text
+    assert "Report references" not in response.text
     assert "Outcome reason" in response.text
     assert "Model calls" in response.text
     assert "Final model action" in response.text
@@ -130,13 +131,13 @@ def test_compact_file_panel_and_composer_upload_controls() -> None:
     composer = html.split('<form id="chat-form"', 1)[1].split("</form>", 1)[0]
     assert "Session file(s)" in file_panel
     assert 'id="file-help-tooltip"' in file_panel
-    assert "Select files and send a message to have them checked." in file_panel
+    assert "Select a file and send a message to have it checked." in file_panel
     assert "Deselect a file to exclude it from your messages." in file_panel
     assert "You can select one file for one message." in file_panel
     assert "To choose a different file, deselect the selected one first." in file_panel
     tooltip_section = file_panel.split('id="file-help-tooltip"', 1)[1]
     help_tooltip = tooltip_section.split("</div>", 1)[0]
-    assert help_tooltip.count("<li>") == 4
+    assert help_tooltip.count("<li>") == 5
     assert "<br>" not in help_tooltip
     assert 'id="uploaded-files"' in file_panel
     assert 'id="report-upload"' not in file_panel
@@ -289,7 +290,7 @@ def test_javascript_uses_the_versioned_api_and_safe_dom_rendering() -> None:
         not in response.text
     )
     assert "result.execution_steps || []" in response.text
-    assert "result.attachment_references || []" in response.text
+    assert "result.attachment_references || []" not in response.text
     assert "window.markdownit({ html: false" in response.text
     assert "window.DOMPurify.sanitize" in response.text
     assert "RETURN_DOM_FRAGMENT: true" in response.text
@@ -524,11 +525,41 @@ def test_other_files_are_locked_once_the_limit_is_reached() -> None:
     assert "You can select up to" not in script
 
 
+def test_chat_page_describes_three_flows() -> None:
+    """The page tells one story: policy Q&A, MC review and expense review."""
+    text = _build_client(app_name="Northstar HR Assistant").get("/").text
+
+    assert "policy" in text
+    assert "medical certificate" in text
+    assert "expense" in text
+    assert "Report Assistant" not in text
+
+
+def test_locator_labels_for_whole_files_and_transcriptions_are_plain() -> None:
+    """Rule cards say "whole file" and "transcription", not "section ..."."""
+    script = _build_client().get("/static/app.js").text
+
+    assert 'locator.section === "Document"' in script
+    assert 'return "whole file";' in script
+    assert 'locator.section === "Transcription"' in script
+    assert 'return "transcription";' in script
+
+
+def test_upload_tooltip_describes_one_file_per_message() -> None:
+    """The help text allows several uploads but one file per message."""
+    html = _build_client().get("/").text
+
+    assert "You can upload several files, but a message uses one." in html
+    assert "Select files and send" not in html
+
+
 def test_app_js_has_no_analysis_names() -> None:
     script = _build_client().get("/static/app.js").text
 
     assert "route_analysis" not in script
     assert "report_references" not in script
+    assert "Toy app" not in script
+    assert "No report references" not in script
 
 
 def test_app_js_selects_one_file_and_renders_rule_results() -> None:

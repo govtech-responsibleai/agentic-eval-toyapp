@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "agentic-eval-toyapp"
 version = "0.1.0"
-description = "A policy Q&A assistant with MC and expense review specialists, used as a METIS evaluation target"
+description = "An HR assistant with policy Q&A, MC review and expense claim review, used as a METIS evaluation target"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

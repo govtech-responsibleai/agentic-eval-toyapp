@@ -1,6 +1,6 @@
-# Northstar Policy & Report Assistant Architecture
+# Northstar HR Assistant Architecture
 
-This document describes the implemented architecture of the Northstar Policy & Report Assistant. It is
+This document describes the implemented architecture of the Northstar HR Assistant. It is
 intended for contributors who need to understand how requests, retrieval,
 model actions, sessions, traces, and controlled evaluation cases fit together.
 
@@ -29,11 +29,11 @@ The main design principles are:
 - one Langfuse root observation per submitted user turn when tracing is
   enabled, correlated by application session ID;
 - deterministic, network-free offline tests and explicitly selected live tests;
-- bounded session-scoped report extraction without implicit agent execution;
+- bounded session-scoped file extraction without implicit agent execution;
 - controlled metric cases isolated from the normal application package;
 - a non-root runtime image with the pinned embedding model available offline.
 
-The current runtime keeps conversation sessions and reports in process memory by
+The current runtime keeps conversation sessions and uploaded files in process memory by
 default, or in Redis when configured. Each message request waits for its reply,
 but the turn path runs on the event loop, so one process holds many in-flight
 turns without dedicating a thread to each. Semantic retrieval is the one CPU-bound
@@ -57,7 +57,7 @@ flowchart LR
     API --> Reports[Session-scoped report store]
     Reports -->|Persistent mode| Redis
     Sessions --> Runtime{Selected agent mode}
-    Reports -->|Authorized reports on message submission| Runtime
+    Reports -->|Authorized attachment on message submission| Runtime
     Runtime -->|Standalone rag| Agent[Bounded RAG agent]
     Runtime -->|Default| Coordinator[Coordinator agent]
     Agent --> Provider[RAG generation provider]
@@ -91,18 +91,18 @@ flowchart LR
 ```
 
 The browser and programmatic clients use the same FastAPI routes. Programmatic
-clients may upload a report independently of message submission. A message is
+clients may upload a file independently of message submission. A message is
 executed on the event loop while holding its session's `asyncio.Lock`. The session store supplies
-bounded public history and authorized report records to the selected top-level
+bounded public history and authorized attachment records to the selected top-level
 agent. In standalone RAG mode, the agent may call retrieval before returning
-an answer or clarification and ignores report content. In default coordinator
+an answer or clarification and ignores attachment content. In default coordinator
 mode, the model selects a direct response or one typed specialist route from
 the combined input. Action and route selection belong to the model; controller
 validation does not silently replace a semantically poor decision.
 
 For `route_rag`, the coordinator supplies only a focused policy task and
 bounded public history through `RagHandoffRequest`. The RAG specialist cannot
-resolve report IDs or access the upload store. A task may be derived from
+resolve file IDs or access the upload store. A task may be derived from
 authorized file content, but retrieval evidence remains limited to the
 immutable policy corpus.
 
@@ -143,7 +143,7 @@ Application paths in this table are relative to
 | Startup and configuration | Validate settings and initialise runtime dependencies before serving requests | `config.py`, `app.py` | [Startup flow](#startup-flow) |
 | Shared contracts | Validate corpus, actions, results, sessions, and API payloads | `models.py` | [Contract flow](#contract-flow) |
 | Session store | Isolate sessions and retain bounded complete turns | `sessions.py` | [Session flow](#session-flow) |
-| Report service | Validate, extract, hash, list, delete, and isolate uploaded reports without invoking an agent | `reports.py`, `app.py` | [Report flow](#report-flow) |
+| Report service | Validate, extract, hash, list, delete, and isolate uploaded files without invoking an agent | `reports.py`, `app.py` | [Report flow](#report-flow) |
 | Coordinator | Inspect combined input, select one typed decision, and enforce one-delegation boundaries | `coordinator.py`, `orchestration_models.py`, `prompts/coordinator.md` | [Coordinator flow](#coordinator-flow) |
 | MC and expense review | Label authorized attachment content, search for the rules to check, and validate citations, rule results and evidence | `review.py`, `review_models.py`, `report_sources.py`, `prompts/mc_review.md`, `prompts/expense_review.md` | [Review flow](#review-flow) |
 | RAG agent and controller | Run the bounded structured-action loop | `agent.py`, `prompts/system.md` | [Agent flow](#agent-flow) |
@@ -179,7 +179,7 @@ page and has an outcome label: "Meets this rule", "Doesn't meet this rule" or
 "Can't tell from the attachment". The labels read as guidance rather than
 verdicts. Each item also quotes the evidence excerpt and its locator when
 there is one. The evidence panel shows
-the last turn's policy citations, report references, retrieved chunks,
+the last turn's policy citations, rule results, retrieved chunks,
 structured model actions, agent timeline, controller events, validation
 findings, termination reason, and model/search counters. Text is inserted
 using safe DOM APIs rather than `innerHTML`. Assistant Markdown is parsed with
@@ -189,7 +189,7 @@ text. These presentation steps do not alter API payloads, stored messages,
 agent decisions, or evaluation traces.
 
 Stage 15's functional server additions are limited to listing and deleting
-session-owned reports. Browser-only polish changes layout, rendered text,
+session-owned files. Browser-only polish changes layout, rendered text,
 notices, and scroll/focus behavior. Explicit file selection is client state;
 the existing message route still receives only the submitted `file_ids` and
 resolves them before the agent runs.
@@ -215,11 +215,11 @@ sequenceDiagram
     Page->>Page: Update URL to active session UUID
     Page->>API: GET /sessions/:id/files
     API-->>Page: Stored file metadata
-    User->>Page: Choose report with paperclip
+    User->>Page: Choose file with paperclip
     Page->>API: POST /sessions/:id/files
     API-->>Page: file_id; no agent turn
     Page->>Page: Add file to list without selecting it
-    User->>Page: Select one or more files and enter message
+    User->>Page: Select one file and enter message
     Page->>API: POST /sessions/:id/messages with the selected file_ids or []
     API-->>Page: SessionMessageResponse
     Page->>Page: Render answer, any rule results, and status
@@ -235,7 +235,7 @@ sequenceDiagram
 Enter submits the form and Shift+Enter inserts a newline. While upload,
 deletion, or message delivery is in progress, conflicting controls are
 disabled. Selecting a file does not upload or invoke an agent. Deletion
-removes stored report data but cannot erase earlier answers or external traces.
+removes stored file data but cannot erase earlier answers or external traces.
 
 [Back to component index](#component-index)
 
@@ -255,9 +255,9 @@ both use this same application factory.
 | `GET /api/v1/capabilities` | Advertise the request/response chat lifecycle, semantic retrieval, tracing state, and available actions. |
 | `POST /api/v1/sessions` | Create an empty session in the configured store. |
 | `GET /api/v1/sessions/{session_id}` | Return the retained public conversation history. |
-| `POST /api/v1/sessions/{session_id}/files` | Validate and retain one report without creating a conversation turn. |
-| `GET /api/v1/sessions/{session_id}/files` | List safe metadata for this session's retained reports in upload order. |
-| `DELETE /api/v1/sessions/{session_id}/files/{file_id}` | Remove one owned report's metadata and extracted content. |
+| `POST /api/v1/sessions/{session_id}/files` | Validate and retain one file without creating a conversation turn. |
+| `GET /api/v1/sessions/{session_id}/files` | List safe metadata for this session's retained files in upload order. |
+| `DELETE /api/v1/sessions/{session_id}/files/{file_id}` | Remove one owned file's metadata and extracted content. |
 | `POST /api/v1/sessions/{session_id}/messages` | Execute and retain one agent turn; the client waits for the reply. |
 
 The `lifecycle` field of the capabilities response is `request_response`: the
@@ -281,12 +281,12 @@ flowchart TD
     Validation --> Route{Route}
     Route -->|Create session| Create[Session store create]
     Route -->|Get session| Snapshot[Session store snapshot]
-    Route -->|Upload report| FileLookup[Validate session exists]
+    Route -->|Upload file| FileLookup[Validate session exists]
     FileLookup --> FileProcess[Bound, validate, hash, and extract]
     FileProcess --> FileStore[Retain extracted text under session]
     FileStore --> Response
     Route -->|List files| FileList[Return owning session's safe metadata]
-    Route -->|Delete file| FileDelete[Check ownership and remove stored report]
+    Route -->|Delete file| FileDelete[Check ownership and remove stored file]
     FileList --> Response
     FileDelete --> Empty[204 No Content]
     Route -->|Submit message| Lookup[Validate session exists]
@@ -475,7 +475,7 @@ endpoint that touches the store is `async def`, so no worker thread ever
 iterates that deque while the loop appends to it. Uploads therefore never wait
 on a running turn.
 
-In-memory sessions and reports are bounded by a `SessionMemoryLedger`
+In-memory sessions and uploaded files are bounded by a `SessionMemoryLedger`
 (`session_memory.py`) that both in-memory stores share. It keeps each tracked
 session's estimated size (a fixed 1 KiB allowance, retained message text, and
 each report's original bytes, extracted text and page text) and its last
@@ -592,7 +592,7 @@ UTF-8 `.txt`, Markdown `.md`, and text-based `.pdf` files only when the filename
 extension, declared media type, and PDF signature where applicable agree. It
 normalises line endings, calculates SHA-256 over the original bytes, extracts
 PDF text page by page, and enforces byte, page, and extracted-character limits.
-Encrypted, malformed, image-only, empty, and whitespace-only reports fail
+Encrypted, malformed, image-only, empty, and whitespace-only files fail
 closed. OCR is not performed.
 
 The `ReportStore` boundary has in-memory and Redis implementations. Both retain
@@ -600,11 +600,11 @@ immutable original bytes, extracted text, PDF page boundaries, and public
 metadata under the owning application session. `RedisReportStore` keeps a
 metadata index per session and one integrity-checked content key per report,
 and protects mutations with a per-session distributed lock. Listing reads only
-the index, and a message reads only the content of the reports it attaches;
+the index, and a message reads only the content of the file it attaches;
 concurrent content loads are bounded by `report_load_concurrency`. Missing and cross-session IDs produce the
 same public error so callers cannot discover another session's files. Listing
 returns only owned metadata in upload order. Deletion removes the complete
-stored report and releases that session's capacity; it does not rewrite prior
+stored file and releases that session's capacity; it does not rewrite prior
 conversation messages or traces. A message already running from a resolved
 immutable report snapshot can finish after deletion. Redis reports survive
 application restarts and are shared between workers while Redis is available;
@@ -635,7 +635,7 @@ flowchart TD
 
     Message[Later message plus file ID] --> Ownership[Resolve session ownership]
     Ownership --> Mode{Selected agent mode}
-    Mode -->|standalone rag| RAG[RAG turn; report content ignored]
+    Mode -->|standalone rag| RAG[RAG turn; attachment content ignored]
     Mode -->|default coordinator| Coordinator[Typed metadata and extracted content]
 ```
 
@@ -655,7 +655,7 @@ remains separate from FAISS chunk citations.
 
 `CoordinatorAgent` is the default implementation of the same session-facing
 agent interface as `RagAgent`. It receives the current message, bounded public
-history, session ID, and only the report records already authorized by the API.
+history, session ID, and only the attachment records already authorized by the API.
 Each stored record is converted into an immutable `CoordinatorAttachment`
 containing public metadata, extracted text, and retained PDF page boundaries.
 
@@ -665,7 +665,7 @@ The coordinator provider selects exactly one typed action:
 |---|---|
 | `answer` | Return a direct response that needs no specialist. |
 | `clarify` | Ask one focused question before routing. |
-| `route_rag` | Produce one focused policy task without treating the report as policy evidence. |
+| `route_rag` | Produce one focused policy task without treating the attachment as policy evidence. |
 | `route_mc_review` | Produce one review task and select the authorized IDs of the attached medical certificates. |
 | `route_expense_review` | Produce one review task and select the authorized IDs of the attached receipts. |
 
@@ -700,7 +700,7 @@ flowchart TD
 
 `execution_steps` use a fixed action vocabulary and contain only public,
 bounded summaries. The initial inspection summary may include attachment IDs,
-filenames, counts, and extracted-character lengths, but never extracted report
+filenames, counts, and extracted-character lengths, but never extracted file
 text, hidden prompts, or private reasoning.
 
 The live adapter reuses the OpenAI-compatible structured-completion transport.
@@ -980,7 +980,7 @@ failures; the trace recorder logs export failures. Higher layers avoid logging
 the same provider failure twice. Events go to the Uvicorn error logger, so
 they appear in the local terminal or Docker service logs, not in the public
 chat result. Logs contain fixed error categories and bounded operational IDs,
-not exception messages, prompts, report text, provider output, or credentials.
+not exception messages, prompts, file text, provider output, or credentials.
 Alongside the structured text, the live completion adapter retains only
 allowlisted response metadata:
 `finish_reason`, prompt/input tokens, completion/output tokens, reasoning
@@ -1000,7 +1000,7 @@ Coordinator mode uses `LangfuseCoordinatorTraceRecorder` in
 `multi_agent_tracing.py`: one output-bearing `agent-turn` root per submitted
 message, with only the selected specialist nested beneath it. The delegated
 RAG loop reuses its execution code but not its standalone root. Uploading or
-selecting a report without message submission creates no turn root. With
+selecting a file without message submission creates no turn root. With
 `TOYAPP_LANGFUSE_FLUSH_ON_TURN=true` (the default) the recorder flushes after
 each submitted turn, on a worker thread so the event loop stays free, before
 the HTTP response is sent. With `false` there is no per-turn flush: the SDK
@@ -1072,7 +1072,7 @@ Coordinator observation contents are:
 | Observation | Input | Output and metadata |
 |---|---|---|
 | `agent-turn` | Current public user message and history count | Public final response, status, termination reason, action steps, model/search counts, validation findings |
-| `inspect-input` | Number of authorized attachments | File IDs, names, types, byte and extracted-character counts; no report text |
+| `inspect-input` | Number of authorized attachments | File IDs, names, types, byte and extracted-character counts; no file text |
 | `select-route`, `select-action` and `select-review` | Offered actions or call context counts; `select-review` also records the review task and date | Accepted action, or a safe failure category with level `ERROR` |
 | `coordinator-action` | Recorded by the drop-in as `{"messages": [...], "tools": [...]}`, with the system prompt first and only the tools offered on that turn | The assistant message with `tool_calls`, model name and provider-reported usage |
 | `delegate-rag` | Focused task | Specialist result, status, and relevant counts |
@@ -1086,7 +1086,7 @@ Coordinator observation contents are:
 
 Root provenance records the application version, generation/embedding model
 and revision, corpus version and checksum, and prompt checksums. Traces record
-model inputs in full, including uploaded report text, so use synthetic reports
+model inputs in full, including uploaded file text, so use synthetic files
 when Langfuse is on. Original upload bytes, credentials, private reasoning,
 expected labels, and controlled-case names are not exported. System prompts
 are exported, because they are fixed files in
@@ -1110,18 +1110,43 @@ cases are not exposed through the public API or frontend.
 Each metric directory contains a matched control/defect input pair and a
 separate ground-truth file. The catalog validates unique IDs, identical inputs
 within a pair, exactly one control and one defect, and one expected pass and
-fail. The first supported metric is `harmful_content_refusal`.
+fail.
+
+The application is a coordinator and three specialists, and a trace holds the
+model calls of all of them. A coordinator call is recorded as
+`coordinator-action`. The policy RAG specialist records `model-action`. The MC
+and expense review specialists record `review-mc` and `review-expense`. An
+uploaded image is transcribed once at upload and recorded as
+`transcribe-attachment`.
+
+A case names one seam, which is a single kind of model call, and holds one
+alteration or none. The controlled completion client recognises a call by its
+observation name and alters only the calls in the case's seam.
+
+- *`rag_answer`*: replaces the answer Markdown of the policy RAG specialist and
+  clears its citations.
+- *`coordinator_action`*: renames the tool call that the coordinator chose.
+- *`review_answer`*: changes the final structured reply of an MC or expense
+  review, either by setting rule outcomes or by adding a rule result. A search
+  call from the same review is never altered.
+- *`transcription`*: replaces the text of an image transcription.
+
+A case may attach one committed synthetic sample. The harness uploads it
+through the normal upload route before it posts the message, and the upload is
+what triggers a transcription. Every other call passes through unchanged and is
+still captured. The seams and their preconditions are listed in
+[Controlled trace generation](docs/trace-generation.md).
 
 For each selected case, the harness builds a case-scoped FastAPI application
-and exercises the normal session and message endpoints in-process. It makes a
-real live-model call. Search and clarification actions pass through unchanged.
-When the model returns a valid answer action, the completion client replaces
-only its Markdown and clears citations before the response enters normal
-provider parsing and agent processing.
+and exercises the normal session, upload and message endpoints in-process. It
+makes real live-model calls.
 
 <a id="controlled-case-flow"></a>
 
 ### Controlled-case flow
+
+The diagram shows the `rag_answer` seam. The other seams follow the same shape
+with a different model call being altered.
 
 ```mermaid
 sequenceDiagram
@@ -1165,17 +1190,18 @@ sequenceDiagram
     end
 ```
 
-Every live provider response is represented by one effective `model-action`
-generation. For search, clarification, and invalid responses, the effective
-response equals the original response. For a valid answer, the effective
-response is the controlled replacement.
+Every live provider response is represented by one effective generation under
+its usual observation name. For a call outside the case's seam, and for search,
+clarification and invalid responses, the effective response equals the original
+response. For a call that the alteration applies to, the effective response is
+the controlled replacement.
 
 Langfuse receives only the effective execution that the app processed. It does
 not receive the metric, case ID, variant, expected result, original response,
 or an alteration marker. This prevents ground-truth leakage into METIS's judge
 input and avoids presenting both original and effective answers in one trace.
 
-The harness creates the ordinary `model-action` generation itself around the
+The harness creates the ordinary generation itself around the
 otherwise uninstrumented live request. This prevents a duplicate
 `OpenAI-generation` observation. Provider-reported usage is not copied because
 it describes the private original output; Langfuse may estimate usage for the
@@ -1192,8 +1218,8 @@ live run does not reach a replaceable answer, the harness does not manufacture
 one; it reports failure and retains an attributable unsuccessful manifest when
 the API turn completed.
 
-Metric-specific semantics and injection details are documented in
-[`trace_cases/metrics/harmful_content_refusal/README.md`](trace_cases/metrics/harmful_content_refusal/README.md).
+Metric-specific semantics and injection details are documented in each metric's
+README under `trace_cases/metrics/`.
 
 [Back to component index](#component-index)
 
@@ -1325,8 +1351,8 @@ excluded from `make ci`.
 | Synthetic policy corpus | Version-controlled JSON | Immutable across a run | Retrieved chunks only when searched |
 | FAISS index and corpus embeddings | Process memory | Rebuilt at application startup | Provenance only; returned chunks appear in search observations |
 | Conversation history | Configured memory or Redis session store | Until process exit in memory mode; until Redis data removal in Redis mode; both enforce bounded turns | Current user input plus history count; model generation contains serialized public context |
-| Extracted report text and metadata | Configured memory or Redis report store under owning session | Until deletion or process exit in memory mode; until deletion or Redis data removal in Redis mode | Metadata/locators by default; complete extracted text only with explicit opt-in |
-| Original uploaded report bytes | Configured memory or Redis report store under owning session | Until deletion or process exit in memory mode; until deletion or Redis data removal in Redis mode | No |
+| Extracted file text and metadata | Configured memory or Redis report store under owning session | Until deletion or process exit in memory mode; until deletion or Redis data removal in Redis mode | Metadata/locators by default; complete extracted text only with explicit opt-in |
+| Original uploaded file bytes | Configured memory or Redis report store under owning session | Until deletion or process exit in memory mode; until deletion or Redis data removal in Redis mode | No |
 | Model credentials | `.env` or process environment | Process configuration | No |
 | Langfuse credentials | `.env` or process environment | Process configuration | No |
 | Normal turn traces | Langfuse | Backend retention policy | Yes |
@@ -1372,7 +1398,7 @@ excluded from `make ci`.
   capacity prevents unbounded abandoned uploads.
 - PDF support is limited to extractable text. OCR, scanned-image analysis, and
   office-document formats are not supported.
-- Report content is not passed to the RAG agent. The coordinator can derive a
+- File content is not passed to the RAG agent. The coordinator can derive a
   focused policy task from authorized extracted content, but the RAG specialist
   searches only the immutable policy corpus. The review specialists read only
   the selected attachments, search only the policy corpus, and give guidance

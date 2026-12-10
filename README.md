@@ -1,7 +1,9 @@
-# Northstar Policy & Report Assistant
+# Northstar HR Assistant
 
-A small multi-agent assistant for a fictional company, Northstar Services, used
-to demonstrate and regression-test METIS agent evaluation metrics.
+An HR assistant for a fictional company, Northstar Services. It answers policy
+questions, reviews a medical certificate (MC) and reviews an expense claim
+receipt. It is used as a target to demonstrate and regression-test METIS agent
+evaluation metrics.
 
 > [!WARNING]
 > **This is an experimental evaluation target, not a production-ready
@@ -11,9 +13,9 @@ to demonstrate and regression-test METIS agent evaluation metrics.
 
 ## What it does
 
-Northstar Policy & Report Assistant is a small assistant you can use through a
-web chat page or call directly through a REST API. Each message you send is
-handled by at most one of three specialists:
+The Northstar HR Assistant has three flows. You can use it through a web chat
+page or call it directly through a REST API. Each message you send is handled
+by at most one of three specialists:
 
 - *Policy Q&A*: ask about Northstar Services' employee policies, such as "What
   is the lodging limit for domestic travel?". A policy specialist searches the
@@ -44,9 +46,36 @@ instrumentation exports each turn as a trace.
 ### What it can't do
 
 A review is guidance for the employee, not an approval. The assistant never
-approves a claim or sick leave, and it cannot see leave balances or the status
-of past submissions. Each message reaches only one specialist, so one message
-cannot check an MC and receipts together.
+approves a claim or sick leave.
+
+- A review combines one attachment with the policies. A message carries at most
+  one attachment, so one message cannot check an MC and a receipt together.
+- Policy Q&A never sees attachments, so a question about policy is answered
+  only from the policy documents.
+- Each message goes to one route, either the coordinator itself or one
+  specialist.
+- Leave balances and the status of past submissions are out of scope. The
+  assistant cannot look them up, and it cannot submit a claim or a leave
+  application for you.
+
+### Samples
+
+Synthetic sample MCs and receipts are served from `/static/samples/`. The chat
+page lists them under "Sample files", each as a text file and as a PNG image.
+Download one and upload it to try the review flows. The Policies page at
+`/policies` shows the policy documents that the specialists search. It has
+collapsible sections and a navigator for jumping between policies.
+
+Don't upload real MCs or receipts. The chat page repeats this warning next to
+the upload button. PNG, JPEG, WebP and GIF images are transcribed once when
+you upload them. HEIC images are not supported.
+
+### Traces record everything
+
+When Langfuse tracing is on, traces record every model input and output in full,
+including the text of uploaded files and image transcriptions. Nothing is
+redacted or masked. Use only synthetic files, as described in
+[Configuration](docs/configuration.md).
 
 ### How a turn flows
 
@@ -118,8 +147,9 @@ this rule" or "Can't tell from the attachment", and quotes the attachment as
 evidence where it can. Every rule must be a retrieved passage, and every
 evidence excerpt is checked against the real page or section of the file, with
 mismatches flagged as validation findings. By default a file may be up to
-5 MiB, 50 PDF pages, and 100,000 extracted characters, one message can carry up
-to 10 files, and scanned PDFs are not supported.
+5 MiB, 50 PDF pages, and 100,000 extracted characters, a session can hold up
+to 10 files, one message carries at most one of them, and scanned PDFs are not
+supported.
 
 ## Quick start
 
@@ -140,13 +170,13 @@ model. For a live model and Langfuse tracing, see
 
 | Guide | Contents |
 |---|---|
-| [Capabilities and browser usage](docs/usage.md) | Full feature list, chat page, report upload |
+| [Capabilities and browser usage](docs/usage.md) | Full feature list, chat page, file upload |
 | [API](docs/api.md) | Session, upload, and message routes with `curl` examples |
 | [Configuration](docs/configuration.md) | `.env`, live model, Langfuse, Redis persistence |
 | [Running the application](docs/running.md) | Local and Docker runs, endpoints, error logs |
 | [Model-call limits](docs/rate-limits.md) | Backpressure settings and tuning |
 | [Deploying to Airbase](docs/deploy-airbase.md) | Staging and production procedure |
-| [Controlled trace generation](docs/trace-generation.md) | Control/defect trace pairs |
+| [Controlled trace generation](docs/trace-generation.md) | Control and defect trace pairs for testing evaluation metrics |
 | [Repository structure](docs/repository-structure.md) | File-by-file map |
 | [Architecture](architecture.md) | Components, data flows, limitations |
 | [Contributing](CONTRIBUTING.md) | Setup, `make` targets, workflow |

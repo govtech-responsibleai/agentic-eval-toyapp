@@ -78,8 +78,8 @@ agentic-eval-toyapp/
 │       │   └── system.md                     # RAG role and action instructions
 │       ├── redis_memory.py                   # Redis memory budget and idle-session eviction
 │       ├── retrieval.py                      # Corpus loading and exact FAISS search
-│       ├── report_sources.py                 # Complete report text with stable page and section locators
-│       ├── reports.py                        # Bounded in-memory and Redis report storage
+│       ├── report_sources.py                 # Complete file text with stable page and section locators
+│       ├── reports.py                        # Bounded in-memory and Redis uploaded-file storage
 │       ├── review.py                         # MC and expense review loop, providers, and rule checks
 │       ├── review_models.py                  # Typed review requests, actions, and handoffs
 │       ├── resources/
@@ -135,11 +135,11 @@ agentic-eval-toyapp/
         ├── test_orchestration_models.py      # Coordinator action and handoff schema tests
         ├── test_package.py                   # Package/distribution version consistency test
         ├── test_providers.py                 # Live and deterministic provider boundary tests
-        ├── test_report_sources.py            # Complete report source and locator edge cases
+        ├── test_report_sources.py            # Complete file source and locator edge cases
         ├── test_retrieval.py                 # Corpus integrity and deterministic FAISS tests
-        ├── test_reports.py                   # Report extraction, limits, hashing, and isolation tests
+        ├── test_reports.py                   # File extraction, limits, hashing, and isolation tests
         ├── test_redis_memory.py              # Memory budget derivation and eviction driver tests
-        ├── test_redis_reports.py             # Offline Redis report persistence and integrity tests
+        ├── test_redis_reports.py             # Offline Redis file persistence and integrity tests
         ├── test_redis_sessions.py            # Offline Redis persistence and failure-boundary tests
         ├── test_sessions.py                  # Session isolation, history, and truncation tests
         ├── test_multi_agent_tracing.py       # Coordinator trace hierarchy, privacy, and usage tests

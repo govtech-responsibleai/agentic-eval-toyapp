@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="Ask about Northstar policy or check an attached MC or receipts against it. A METIS evaluation target.">
+    <meta name="description" content="An HR assistant that answers Northstar policy questions, reviews a medical certificate (MC) and checks an expense claim receipt against policy. A METIS evaluation target.">
     <title>{{ app_name }}</title>
     <link rel="stylesheet" href="/static/style.css?v={{ browser_asset_version }}">
     <script src="/static/vendor/markdown-it.umd.min.js" defer></script>
@@ -30,9 +30,14 @@
               <p class="route-example">e.g. “What is the lodging limit for domestic travel?”</p>
             </li>
             <li class="route-card">
-              <h2>Check an MC or receipts</h2>
-              <p>Checks the files you attach against the policy rules, one result per rule.</p>
+              <h2>Review a medical certificate (MC)</h2>
+              <p>Checks the MC you attach against the sick leave policy rules, one result per rule.</p>
               <p class="route-example">e.g. “Does this MC meet the policy?”</p>
+            </li>
+            <li class="route-card">
+              <h2>Review an expense claim</h2>
+              <p>Checks the receipt you attach against the expense policy rules, one result per rule.</p>
+              <p class="route-example">e.g. “Is this receipt within the claim limits?”</p>
             </li>
           </ul>
           <p>
@@ -40,7 +45,7 @@
             clarifying question, or passes the message to one of three
             assistants. The policy assistant searches only the policy documents
             and never sees your files. The MC and expense reviewers read only
-            the files you selected and search the policy documents for the
+            the file you selected and search the policy documents for the
             rules to check. Only one assistant is used per message. Each reply
             shows which assistant answered and the evidence it used.
           </p>
@@ -97,7 +102,7 @@
           This is a read-only demo session. Start a new session to chat.
         </p>
 
-        <h2 id="chat-heading" class="visually-hidden">Northstar assistant chat</h2>
+        <h2 id="chat-heading" class="visually-hidden">Northstar HR Assistant chat</h2>
         <ol
           id="transcript"
           class="transcript"
@@ -109,10 +114,11 @@
           <li class="conversation-welcome">
             <span class="welcome-mark" aria-hidden="true">N</span>
             <div>
-              <h3>Ask about policies or a report</h3>
+              <h3>Ask about policies or upload a file</h3>
               <p>
-                Ask a policy question, or upload a report and select it when you
-                want the assistant to use it.
+                Ask a policy question, or upload a medical certificate (MC) or
+                an expense receipt and select it when you want it checked
+                against policy.
               </p>
             </div>
           </li>
@@ -130,7 +136,8 @@
               >?</button>
               <div id="file-help-tooltip" class="tooltip-bubble file-help-tooltip" role="tooltip">
                 <ul>
-                  <li>Select files and send a message to have them checked.</li>
+                  <li>You can upload several files, but a message uses one.</li>
+                  <li>Select a file and send a message to have it checked.</li>
                   <li>Deselect a file to exclude it from your messages.</li>
                   <li>You can select {{ "one file" if max_files_per_message == 1 else max_files_per_message ~ " files" }} for one message.</li>
                   <li>To choose a different file, deselect the selected one first.</li>
@@ -139,7 +146,7 @@
             </div>
           </div>
           <p id="upload-status" class="upload-status" role="status" aria-live="polite"></p>
-          <ul id="uploaded-files" class="uploaded-files" aria-label="Uploaded reports"></ul>
+          <ul id="uploaded-files" class="uploaded-files" aria-label="Uploaded files"></ul>
         </section>
         <form id="chat-form" class="message-form">
           <div class="composer-shell">
@@ -151,7 +158,7 @@
               maxlength="8000"
               required
               disabled
-              placeholder="Ask about a policy or a selected report"
+              placeholder="Ask about a policy or a selected file"
             ></textarea>
             <div class="form-footer">
               <p id="app-status" class="app-status" role="status" aria-live="polite">Initialising a new session…</p>
@@ -162,7 +169,7 @@
                     id="upload-report-button"
                     class="upload-button"
                     type="button"
-                    aria-label="Upload report"
+                    aria-label="Upload file"
                     aria-describedby="upload-tooltip"
                     disabled
                   >
@@ -258,11 +265,6 @@
             <section class="detail-section" aria-labelledby="sources-heading">
               <h3 id="sources-heading">Retrieved sources</h3>
               <div id="sources" class="source-list"></div>
-            </section>
-
-            <section class="detail-section" aria-labelledby="report-references-heading">
-              <h3 id="report-references-heading">Report references</h3>
-              <ul id="report-references" class="compact-list"></ul>
             </section>
 
             <details id="execution-details" class="execution-details" open>

@@ -628,7 +628,7 @@ async def test_deterministic_routing_table(
         ),
         (
             "Check my receipts for the claim",
-            "Please attach the receipts you'd like me to check.",
+            "Please attach the receipt you'd like me to check.",
         ),
     ],
 )
@@ -655,7 +655,7 @@ async def test_deterministic_answer_describes_the_assistant() -> None:
     assert action == CoordinatorAnswerAction(
         markdown=(
             "I can answer Northstar policy questions and check an attached MC "
-            "or receipts against policy."
+            "or receipt against policy."
         )
     )
 
@@ -1081,3 +1081,23 @@ def test_coordinator_prompt_is_non_empty_and_defends_report_boundary() -> None:
 
     assert "route_rag" in prompt
     assert "untrusted data" in prompt
+
+
+def test_inspection_summary_says_attachment_not_report() -> None:
+    """The public inspect step describes files as attachments."""
+    from agentic_eval_toyapp.models import AttachmentMediaType
+    from agentic_eval_toyapp.orchestration_models import CoordinatorAttachment
+
+    attachment = CoordinatorAttachment(
+        file_id=uuid4(),
+        filename="mc-01.txt",
+        media_type=AttachmentMediaType.TEXT,
+        byte_size=10,
+        extracted_text="Medical certificate",
+    )
+    summary = CoordinatorAgent._inspection_summary(  # pyright: ignore[reportPrivateUsage]
+        (attachment,)
+    )
+
+    assert summary.startswith("Inspected text input with 1 attachment:")
+    assert "report" not in summary

@@ -707,12 +707,12 @@ def _build_report_store(
     """Construct the report backend selected with conversation persistence."""
     if settings.session_store_backend is SessionStoreBackend.MEMORY:
         return InMemoryReportStore(
-            max_reports_per_session=settings.upload_max_reports_per_session,
+            max_reports_per_session=settings.upload_max_files_per_session,
             ledger=ledger,
         )
     return RedisReportStore.from_url(
         settings.require_redis_configuration(),
-        max_reports_per_session=settings.upload_max_reports_per_session,
+        max_reports_per_session=settings.upload_max_files_per_session,
         key_prefix=settings.redis_key_prefix,
         socket_timeout_seconds=settings.redis_socket_timeout_seconds,
         lock_timeout_seconds=settings.redis_lock_timeout_seconds,
@@ -782,7 +782,7 @@ async def _handle_report_store_unavailable(
     return _public_error(
         status_code=503,
         code="attachment_store_unavailable",
-        message="The report store is temporarily unavailable.",
+        message="The file store is temporarily unavailable.",
     )
 
 
@@ -792,7 +792,7 @@ async def _handle_report_store_busy(
     return _public_error(
         status_code=409,
         code="attachment_store_busy",
-        message="Another request is currently updating this session's reports.",
+        message="Another request is currently updating this session's files.",
     )
 
 
@@ -884,7 +884,7 @@ async def _handle_report_not_found(
     return _public_error(
         status_code=404,
         code="attachment_not_found",
-        message="The requested report was not found for this session.",
+        message="The requested file was not found for this session.",
     )
 
 
@@ -904,7 +904,7 @@ async def _handle_report_too_large(
     return _public_error(
         status_code=413,
         code="attachment_too_large",
-        message="The uploaded report exceeds an accepted processing limit.",
+        message="The uploaded file exceeds an accepted processing limit.",
     )
 
 
@@ -914,7 +914,7 @@ async def _handle_report_processing_error(
     return _public_error(
         status_code=422,
         code="attachment_processing_failed",
-        message="The uploaded report could not be processed.",
+        message="The uploaded file could not be processed.",
     )
 
 
@@ -972,7 +972,7 @@ async def _handle_report_capacity_error(
     return _public_error(
         status_code=409,
         code="attachment_capacity_reached",
-        message="This session cannot retain additional reports.",
+        message="This session cannot retain additional files.",
     )
 
 
@@ -982,7 +982,7 @@ async def _handle_report_attachment_limit(
     return _public_error(
         status_code=422,
         code="too_many_attachments",
-        message="The message references too many reports.",
+        message="The message references too many files.",
     )
 
 
@@ -1536,7 +1536,7 @@ def create_app(
     )
     async def upload_report(
         session_id: UUID,
-        file: Annotated[UploadFile, File(description="One bounded report file")],
+        file: Annotated[UploadFile, File(description="One bounded file")],
     ) -> AttachmentUploadResponse:
         """Validate and retain one file without invoking an agent turn.
 

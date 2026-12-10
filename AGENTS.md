@@ -1,4 +1,4 @@
-# Northstar Policy & Report Assistant — Codebase Guide
+# Northstar HR Assistant — Codebase Guide
 
 ## Purpose
 

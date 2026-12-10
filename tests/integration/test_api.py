@@ -1764,7 +1764,7 @@ def test_a_malformed_pdf_keeps_the_generic_processing_message() -> None:
 
     assert response.json() == {
         "code": "attachment_processing_failed",
-        "message": "The uploaded report could not be processed.",
+        "message": "The uploaded file could not be processed.",
     }
 
 

@@ -60,7 +60,7 @@ class AppSettings(BaseSettings):
         populate_by_name=True,
     )
 
-    app_name: str = "Northstar Policy & Report Assistant"
+    app_name: str = "Northstar HR Assistant"
     host: str = "127.0.0.1"
     port: int = Field(default=8000, ge=1, le=65535)
     log_level: LogLevel = LogLevel.INFO
@@ -146,7 +146,16 @@ class AppSettings(BaseSettings):
         ge=1,
         le=1_000_000,
     )
-    upload_max_reports_per_session: int = Field(default=10, ge=1, le=100)
+    upload_max_files_per_session: int = Field(
+        default=10,
+        ge=1,
+        le=100,
+        validation_alias=AliasChoices(
+            "TOYAPP_UPLOAD_MAX_FILES_PER_SESSION",
+            "TOYAPP_UPLOAD_MAX_REPORTS_PER_SESSION",
+            "upload_max_files_per_session",
+        ),
+    )
     report_load_concurrency: int = Field(default=4, ge=1)
     max_pending_turns: int = Field(default=128, ge=1)
     llm_max_requests_per_minute: int = Field(default=180, ge=1)

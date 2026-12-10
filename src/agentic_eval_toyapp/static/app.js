@@ -32,7 +32,6 @@ const modelActions = document.querySelector("#model-actions");
 const controllerEvents = document.querySelector("#controller-events");
 const validationFindings = document.querySelector("#validation-findings");
 const executionSteps = document.querySelector("#execution-steps");
-const reportReferences = document.querySelector("#report-references");
 const filesPanel = document.querySelector("#files-panel");
 const uploadControl = document.querySelector("#upload-control");
 const dropHint = document.querySelector("#drop-hint");
@@ -231,7 +230,7 @@ function setUploadStatus(message, isError = false) {
 function renderFiles() {
   uploadedFiles.replaceChildren();
   if (sessionFiles.length === 0) {
-    uploadedFiles.append(createTextElement("li", "No reports uploaded yet.", "files-empty"));
+    uploadedFiles.append(createTextElement("li", "No files uploaded yet.", "files-empty"));
   }
   for (const file of sessionFiles) {
     const item = document.createElement("li");
@@ -413,11 +412,11 @@ function renderWelcome() {
   item.append(mark);
 
   const copy = document.createElement("div");
-  copy.append(createTextElement("h3", "Ask about policies or a report"));
+  copy.append(createTextElement("h3", "Ask about policies or upload a file"));
   copy.append(
     createTextElement(
       "p",
-      "Ask a policy question, or upload a report and select it when you want the assistant to use it.",
+      "Ask a policy question, or upload an MC or a receipt and select it when you want the assistant to check it.",
     ),
   );
   item.append(copy);
@@ -475,7 +474,7 @@ function appendMessage(
 
   const heading = createTextElement(
     "p",
-    role === "user" ? "You" : "Toy app",
+    role === "user" ? "You" : "HR Assistant",
     "message-role",
   );
   item.append(heading);
@@ -604,7 +603,18 @@ const ruleOutcomeLabels = {
 };
 
 function formatLocator(locator) {
-  return locator.kind === "page" ? `page ${locator.page_number}` : `section ${locator.section}`;
+  if (locator.kind === "page") {
+    return `page ${locator.page_number}`;
+  }
+  // A plain text file has no headings, so its one block is named "Document".
+  // An image is transcribed into one block named "Transcription".
+  if (locator.section === "Document") {
+    return "whole file";
+  }
+  if (locator.section === "Transcription") {
+    return "transcription";
+  }
+  return `section ${locator.section}`;
 }
 
 function renderRuleResults(ruleResults) {
@@ -695,15 +705,6 @@ function renderTurnDetails(result) {
   const sourceIds = renderSources(result.retrieved_chunks, result.searches);
   renderCitations(result.citations, sourceIds);
   renderList(
-    reportReferences,
-    (result.attachment_references || []).map((reference) => {
-      const filename = sessionFiles.find((file) => file.file_id === reference.file_id)?.filename
-        ?? reference.file_id;
-      return `${filename} · ${formatLocator(reference.locator)}: ${reference.excerpt}`;
-    }),
-    "No report references returned.",
-  );
-  renderList(
     actions,
     result.action_summaries.map(
       (summary) => `${summary.action.replaceAll("_", " ")}: ${summary.detail}`,
@@ -756,7 +757,6 @@ function resetDetails() {
   modelAction.textContent = "—";
   citations.replaceChildren();
   sources.replaceChildren();
-  reportReferences.replaceChildren();
   actions.replaceChildren();
   executionSteps.replaceChildren();
   modelActions.replaceChildren();

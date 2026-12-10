@@ -186,7 +186,7 @@ async def test_unavailable_report_store_fails_readiness_and_report_requests() ->
     assert response.status_code == 503
     assert response.json() == {
         "code": "attachment_store_unavailable",
-        "message": "The report store is temporarily unavailable.",
+        "message": "The file store is temporarily unavailable.",
     }
     assert "private" not in response.text
 

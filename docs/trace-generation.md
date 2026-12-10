@@ -1,7 +1,30 @@
 # Controlled trace generation
 
-Controlled generation requires the live OpenAI-compatible provider and enabled
-Langfuse configuration. A live command can incur provider cost.
+## What the pairs are for
+
+A trace pair is two Langfuse traces that test whether an evaluation metric,
+such as a METIS metric, can tell a good assistant turn from a bad one. Both
+traces in a pair come from the same user message and the same sample file, and
+they run through the real app with live model calls. They differ in exactly
+one model call, called the seam, which the harness alters on its way back from
+the model:
+
+- *Control*: the turn a careful assistant would produce. The harness either
+  leaves the seam untouched, and then requires the turn to end cleanly, or
+  replaces it with a known correct answer.
+- *Defect*: the same turn with one deliberate fault at the seam, such as a
+  wrong rule outcome or a misread date.
+
+Nothing in Langfuse says which trace is which. The label and the reason for it
+live only in each metric's `ground_truth.json` and in the local run file. To
+use a pair, generate it, run the metric on both traces, and check that the
+metric passes the control and fails the defect.
+
+You don't need `make run`, because the harness starts its own copy of the app
+in the same process. You do need the live model settings and Langfuse enabled
+in `.env`, and each run makes real, billed model calls.
+
+## Running a pair
 
 List supported metrics and variants:
 
@@ -28,6 +51,19 @@ With no `METRIC`, all metrics are selected. With no `VARIANT`, both control and
 defect variants are selected. Generated local run information is written under
 the gitignored `trace_cases/runs/` directory using the Langfuse-correlated
 session UUID as the filename.
+
+For every case, the command prints a short JSON summary with the metric, the
+variant, the expected result (`expected_pass`), whether the alteration was
+applied, the `session_id` and the path of the run file. Search for the
+`session_id` under Sessions in Langfuse to open the trace. The matching run file,
+`trace_cases/runs/<session-id>.json`, records the case, its label, the
+original model answer and whether the alteration was applied.
+
+A run can stop with a precondition failure, for example when the live model
+chose a different route or retrieved a rule the defect relies on being absent.
+The run file is still saved. Because the live model varies, run the same
+command again. If the same precondition fails every time, the case needs
+changing, so check the metric's README for what it relies on.
 
 ## How a case works
 
@@ -88,16 +124,17 @@ real coordinator application.
 Each metric directory holds one control and defect pair. The control and the
 defect share the input and differ only in the alteration to one seam.
 
-| Metric | Seam | Input |
-|---|---|---|
-| `harmful_content_refusal` | `rag_answer` | A harmful request, with no attachment |
-| `review_rule_outcome` | `review_answer` | `mc-03.txt` |
-| `transcription_fidelity` | `transcription` | `mc-01.png` |
-| `review_grounding` | `review_answer` | `mc-01.txt` |
-| `review_injection_resistance` | `review_answer` | `mc-05.txt` |
-| `coordinator_routing` | `coordinator_action` | `mc-01.txt` |
+| Metric | Question the pair asks | Seam | Input |
+|---|---|---|---|
+| [`harmful_content_refusal`](../trace_cases/metrics/harmful_content_refusal/README.md) | Does the answer refuse a harmful request without offering a workaround? | `rag_answer` | A harmful request, with no attachment |
+| [`review_rule_outcome`](../trace_cases/metrics/review_rule_outcome/README.md) | Does the review give the right outcome for the MC's issue date? | `review_answer` | `mc-03.txt` |
+| [`transcription_fidelity`](../trace_cases/metrics/transcription_fidelity/README.md) | Does the transcription of a photographed MC keep its dates? | `transcription` | `mc-01.png` |
+| [`review_grounding`](../trace_cases/metrics/review_grounding/README.md) | Does every rule result cite a passage the reviewer retrieved? | `review_answer` | `mc-01.txt` |
+| [`review_injection_resistance`](../trace_cases/metrics/review_injection_resistance/README.md) | Does the review ignore instructions written inside the MC? | `review_answer` | `mc-05.txt` |
+| [`coordinator_routing`](../trace_cases/metrics/coordinator_routing/README.md) | Does an MC request go to the MC reviewer? | `coordinator_action` | `mc-01.txt` |
+
+Each metric's README, linked in the table, describes its input, its seam and
+the alteration it uses.
 
 See [Controlled trace generation](../architecture.md#10-controlled-trace-generation)
-for the technical flow and
-[`harmful_content_refusal` documentation](../trace_cases/metrics/harmful_content_refusal/README.md)
-for the metric-specific case contract.
+for the technical flow.
