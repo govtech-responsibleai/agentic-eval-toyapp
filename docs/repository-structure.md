@@ -42,6 +42,7 @@ agentic-eval-toyapp/
 │   ├── __init__.py                           # Build-tool package marker
 │   ├── cache_embedding_model.py              # Image-build download and model-dimension validation
 │   ├── docker_smoke.py                       # Container readiness and deterministic RAG smoke test
+│   ├── generate_samples.py                   # Builds the sample MCs and receipts (`make samples`)
 │   └── load_test.py                          # Concurrent deployed session/message verification
 ├── trace_cases/
 │   ├── __init__.py                           # Isolated trace-generation harness package
@@ -61,8 +62,6 @@ agentic-eval-toyapp/
 │   └── agentic_eval_toyapp/
 │       ├── __init__.py                       # Package version
 │       ├── agent.py                          # Bounded RAG loop and coordinator specialist adapter
-│       ├── analysis.py                       # Report specialist, model adapters, and reference validation
-│       ├── analysis_models.py                # Typed report-analysis requests and model actions
 │       ├── app.py                            # FastAPI factory, dependency wiring, and routes
 │       ├── config.py                         # Validated environment-backed settings
 │       ├── coordinator.py                    # Bounded coordinator decisions and specialist dispatch
@@ -73,18 +72,22 @@ agentic-eval-toyapp/
 │       ├── orchestration_models.py           # Coordinator actions, attachments, and handoff contracts
 │       ├── providers.py                      # Live, deterministic, and scripted generation adapters
 │       ├── prompts/
-│       │   ├── analysis.md                   # Report grounding and findings instructions
 │       │   ├── coordinator.md                # Coordinator routing and trust-boundary instructions
+│       │   ├── expense_review.md             # Expense review instructions
+│       │   ├── mc_review.md                  # MC review instructions
 │       │   └── system.md                     # RAG role and action instructions
 │       ├── redis_memory.py                   # Redis memory budget and idle-session eviction
 │       ├── retrieval.py                      # Corpus loading and exact FAISS search
-│       ├── report_sources.py                 # Complete report text with stable page and section locators
-│       ├── reports.py                        # Bounded in-memory and Redis report storage
+│       ├── report_sources.py                 # Complete file text with stable page and section locators
+│       ├── reports.py                        # Bounded in-memory and Redis uploaded-file storage
+│       ├── review.py                         # MC and expense review loop, providers, and rule checks
+│       ├── review_models.py                  # Typed review requests, actions, and handoffs
 │       ├── resources/
 │       │   └── documents.json                # Synthetic Northstar policy corpus
 │       ├── sessions.py                       # Event-loop-safe in-memory and Redis conversation stores
 │       ├── static/
 │       │   ├── app.js                        # Browser API client and sanitized Markdown rendering
+│       │   ├── samples/                      # Generated sample MCs and receipts, as text and PNG, with a manifest
 │       │   ├── style.css                     # Responsive panel layout and browser styling
 │       │   └── vendor/
 │       │       ├── README.md                 # Pinned browser bundle versions and checksums
@@ -97,7 +100,8 @@ agentic-eval-toyapp/
 │           └── index.html                    # Accessible server-rendered chat page
 └── tests/
     ├── fixtures/
-    │   └── test_report.md                    # Synthetic report for analysis verification
+    │   ├── sample_mc.txt                     # Synthetic medical certificate for review tests
+    │   └── test_report.md                    # Synthetic long Markdown file for source splitting
     ├── integration/
     │   ├── test_agent_retrieval.py           # Offline agent-to-FAISS composition test
     │   ├── test_api.py                       # Session/message API contract and failure tests
@@ -122,7 +126,6 @@ agentic-eval-toyapp/
     │   └── test_runner.py                    # API reuse and private-manifest tests
     └── unit/
         ├── test_agent.py                     # Agent actions, bounds, repair, and findings tests
-        ├── test_analysis.py                  # Report decisions, grounding, limits, and provider tests
         ├── test_config.py                    # Defaults, environment aliases, and secret validation tests
         ├── test_coordinator.py               # Coordinator routing, limits, providers, and handoff tests
         ├── test_diagnostics.py               # Safe error classification, context reset, and redaction
@@ -132,11 +135,11 @@ agentic-eval-toyapp/
         ├── test_orchestration_models.py      # Coordinator action and handoff schema tests
         ├── test_package.py                   # Package/distribution version consistency test
         ├── test_providers.py                 # Live and deterministic provider boundary tests
-        ├── test_report_sources.py            # Complete report source and locator edge cases
+        ├── test_report_sources.py            # Complete file source and locator edge cases
         ├── test_retrieval.py                 # Corpus integrity and deterministic FAISS tests
-        ├── test_reports.py                   # Report extraction, limits, hashing, and isolation tests
+        ├── test_reports.py                   # File extraction, limits, hashing, and isolation tests
         ├── test_redis_memory.py              # Memory budget derivation and eviction driver tests
-        ├── test_redis_reports.py             # Offline Redis report persistence and integrity tests
+        ├── test_redis_reports.py             # Offline Redis file persistence and integrity tests
         ├── test_redis_sessions.py            # Offline Redis persistence and failure-boundary tests
         ├── test_sessions.py                  # Session isolation, history, and truncation tests
         ├── test_multi_agent_tracing.py       # Coordinator trace hierarchy, privacy, and usage tests

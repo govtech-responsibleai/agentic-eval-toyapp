@@ -7,7 +7,7 @@ import pytest
 from scripts.cache_embedding_model import cache_model
 from scripts.docker_smoke import (
     SmokeTestError,
-    validate_coordinator_analysis_turn,
+    validate_coordinator_mc_review_turn,
     validate_coordinator_policy_turn,
     validate_smoke_turn,
 )
@@ -75,17 +75,22 @@ def test_validate_smoke_turn_rejects_incomplete_paths(payload: object) -> None:
 
 
 def _coordinator_payload(*, action: str) -> dict[str, object]:
+    is_rag = action == "route_rag"
     return {
         "result": {
             "status": "answered",
-            "searches": 1 if action == "route_rag" else 0,
-            "citations": ["LEAVE-001#1"] if action == "route_rag" else [],
-            "retrieved_chunks": [{"chunk_id": "LEAVE-001#1"}]
-            if action == "route_rag"
-            else [],
-            "report_references": [{"file_id": "report-id"}]
-            if action == "route_analysis"
-            else [],
+            "searches": 1,
+            "citations": ["LEAVE-001#1"] if is_rag else [],
+            "retrieved_chunks": [{"chunk_id": "LEAVE-001#1"}],
+            "rule_results": []
+            if is_rag
+            else [
+                {
+                    "rule": "SICK-001#3",
+                    "outcome": "cannot_tell",
+                    "evidence": {"file_id": "mc-id"},
+                }
+            ],
             "execution_steps": [
                 {"action": name}
                 for name in (
@@ -96,11 +101,12 @@ def _coordinator_payload(*, action: str) -> dict[str, object]:
                         "answer",
                         "return_response",
                     ]
-                    if action == "route_rag"
+                    if is_rag
                     else [
                         "inspect_input",
-                        "route_analysis",
+                        "route_mc_review",
                         "inspect_content",
+                        "search",
                         "answer",
                         "return_response",
                     ]
@@ -110,10 +116,10 @@ def _coordinator_payload(*, action: str) -> dict[str, object]:
     }
 
 
-def test_container_smoke_accepts_coordinator_rag_and_analysis_paths() -> None:
+def test_container_smoke_accepts_coordinator_rag_and_mc_review_paths() -> None:
     validate_coordinator_policy_turn(_coordinator_payload(action="route_rag"))
-    validate_coordinator_analysis_turn(
-        _coordinator_payload(action="route_analysis"), file_id="report-id"
+    validate_coordinator_mc_review_turn(
+        _coordinator_payload(action="route_mc_review"), file_id="mc-id"
     )
 
 
@@ -123,9 +129,9 @@ def test_container_smoke_accepts_coordinator_rag_and_analysis_paths() -> None:
         ("route_rag", "citations", []),
         ("route_rag", "retrieved_chunks", []),
         ("route_rag", "execution_steps", []),
-        ("route_analysis", "report_references", []),
-        ("route_analysis", "searches", 1),
-        ("route_analysis", "execution_steps", []),
+        ("route_mc_review", "rule_results", []),
+        ("route_mc_review", "searches", 0),
+        ("route_mc_review", "execution_steps", []),
     ],
 )
 def test_container_smoke_rejects_incomplete_coordinator_paths(
@@ -138,13 +144,13 @@ def test_container_smoke_rejects_incomplete_coordinator_paths(
         if action == "route_rag":
             validate_coordinator_policy_turn(payload)
         else:
-            validate_coordinator_analysis_turn(payload, file_id="report-id")
+            validate_coordinator_mc_review_turn(payload, file_id="mc-id")
 
 
-def test_analysis_smoke_rejects_reference_to_another_report() -> None:
-    with pytest.raises(SmokeTestError, match="different report"):
-        validate_coordinator_analysis_turn(
-            _coordinator_payload(action="route_analysis"), file_id="other-report"
+def test_mc_review_smoke_rejects_evidence_from_another_file() -> None:
+    with pytest.raises(SmokeTestError, match="different file"):
+        validate_coordinator_mc_review_turn(
+            _coordinator_payload(action="route_mc_review"), file_id="other-file"
         )
 
 

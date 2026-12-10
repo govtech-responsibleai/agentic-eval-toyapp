@@ -517,7 +517,7 @@ async def test_an_attachment_whose_content_is_gone_is_a_404_and_is_unlisted() ->
         retry = await client.post(f"{base}/messages", json={"message": "hi"})
 
     assert sent.status_code == 404
-    assert sent.json()["code"] == "report_not_found"
+    assert sent.json()["code"] == "attachment_not_found"
     assert [f["file_id"] for f in listed] == [kept]
     assert retry.status_code == 200
 

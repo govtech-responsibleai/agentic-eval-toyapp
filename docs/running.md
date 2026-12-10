@@ -55,13 +55,15 @@ make run
 Coordinator mode accepts the same session and message API. It can answer or
 clarify directly and records public coordinator and RAG actions in
 `execution_steps`. A `route_rag` decision delegates one focused policy task to
-the existing FAISS-backed RAG agent; a `route_analysis` decision sends selected
-report content to the analysis specialist. The specialist receives the full
-extracted report in one model call, using a separate configurable 16,384-token
-output allowance by default. The result's `report_references` identify exact
-report pages or sections.
+the existing FAISS-backed RAG agent. A `route_mc_review` decision sends the
+selected medical certificates to the MC review specialist, and a
+`route_expense_review` decision sends the selected receipts to the expense
+review specialist. Both review specialists search the policy documents, then
+answer with one item in `rule_results` for each rule they checked, with
+evidence from the attachment where it shows it. Their search and model-call
+budgets come from the `TOYAPP_REVIEW_*` settings.
 When Langfuse is enabled, coordinator turns export a nested trace. The
-coordinator exposes a browser file panel for uploaded reports.
+coordinator exposes a browser file panel for uploaded files.
 
 Open these local endpoints:
 

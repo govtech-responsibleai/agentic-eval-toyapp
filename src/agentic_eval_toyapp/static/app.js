@@ -32,13 +32,15 @@ const modelActions = document.querySelector("#model-actions");
 const controllerEvents = document.querySelector("#controller-events");
 const validationFindings = document.querySelector("#validation-findings");
 const executionSteps = document.querySelector("#execution-steps");
-const reportReferences = document.querySelector("#report-references");
 const filesPanel = document.querySelector("#files-panel");
 const uploadControl = document.querySelector("#upload-control");
+const dropHint = document.querySelector("#drop-hint");
 const uploadButton = document.querySelector("#upload-report-button");
 const reportUpload = document.querySelector("#report-upload");
 const uploadedFiles = document.querySelector("#uploaded-files");
 const uploadStatus = document.querySelector("#upload-status");
+const uploadWarning = document.querySelector("#upload-warning");
+const sampleFiles = document.querySelector("#sample-files");
 const markdownRenderer = typeof window.markdownit === "function"
   ? window.markdownit({ html: false, linkify: true, breaks: false })
   : null;
@@ -53,7 +55,10 @@ const readOnlyBanner = document.querySelector("#read-only-banner");
 let sessionId = null;
 let requestInProgress = false;
 let fileOperationInProgress = false;
-let selectedFileId = null;
+// The server sets the limit on <body>, so the browser and the message API
+// always agree on how many files one message may carry.
+const maxFilesPerMessage = Number(document.body.dataset.maxFilesPerMessage) || 1;
+const selectedFileIds = new Set();
 let sessionFiles = [];
 let isReadOnly = false;
 
@@ -116,8 +121,13 @@ function updateControls() {
   langfuseButton.hidden = langfuseSessionUrl() === null;
   const uploadUnavailable = unavailable || fileOperationInProgress || filesPanel.hidden;
   uploadControl.hidden = filesPanel.hidden;
+  // The warning is shown whenever uploading is possible, so nobody can upload
+  // without seeing it.
+  uploadWarning.hidden = filesPanel.hidden;
+  sampleFiles.hidden = filesPanel.hidden;
   uploadButton.disabled = uploadUnavailable;
   reportUpload.disabled = uploadUnavailable;
+  dropHint.hidden = uploadUnavailable;
   for (const button of uploadedFiles.querySelectorAll("button")) {
     button.disabled = unavailable || fileOperationInProgress;
   }
@@ -179,7 +189,7 @@ function isMissingSession(error) {
 }
 
 function isMissingReport(error) {
-  return error instanceof ApiRequestError && error.code === "report_not_found";
+  return error instanceof ApiRequestError && error.code === "attachment_not_found";
 }
 
 // A session can expire after its idle period or be removed to free storage
@@ -220,27 +230,42 @@ function setUploadStatus(message, isError = false) {
 function renderFiles() {
   uploadedFiles.replaceChildren();
   if (sessionFiles.length === 0) {
-    uploadedFiles.append(createTextElement("li", "No reports uploaded yet.", "files-empty"));
+    uploadedFiles.append(createTextElement("li", "No files uploaded yet.", "files-empty"));
   }
   for (const file of sessionFiles) {
     const item = document.createElement("li");
-    item.className = `uploaded-file${selectedFileId === file.file_id ? " is-selected" : ""}`;
+    const isSelected = selectedFileIds.has(file.file_id);
+    // Once the per-message limit is reached, other files can't be selected
+    // until one is deselected, so the limit is visible rather than silent.
+    const isLocked = !isSelected && selectedFileIds.size >= maxFilesPerMessage;
+    item.className = `uploaded-file${isSelected ? " is-selected" : ""}${isLocked ? " is-locked" : ""}`;
     const description = document.createElement("div");
     description.className = "uploaded-file-description";
     description.append(createTextElement("strong", file.filename));
-    description.append(createTextElement("span", `${Math.ceil(file.byte_size / 1024)} KB · ${file.media_type}`));
+    const origin = file.transcribed ? " · transcribed" : "";
+    description.append(
+      createTextElement("span", `${Math.ceil(file.byte_size / 1024)} KB · ${file.media_type}${origin}`),
+    );
     const controls = document.createElement("div");
     controls.className = "uploaded-file-controls";
     const select = createTextElement(
       "button",
-      selectedFileId === file.file_id ? "Deselect" : "Select",
+      isSelected ? "Deselect" : "Select",
       "file-action",
     );
     select.type = "button";
     select.setAttribute("aria-label", `${select.textContent} ${file.filename} for messages`);
-    select.setAttribute("aria-pressed", String(selectedFileId === file.file_id));
+    select.setAttribute("aria-pressed", String(isSelected));
+    if (isLocked) {
+      select.disabled = true;
+      select.title = "Deselect the selected file first.";
+    }
     select.addEventListener("click", () => {
-      selectedFileId = selectedFileId === file.file_id ? null : file.file_id;
+      if (selectedFileIds.has(file.file_id)) {
+        selectedFileIds.delete(file.file_id);
+      } else if (selectedFileIds.size < maxFilesPerMessage) {
+        selectedFileIds.add(file.file_id);
+      }
       setUploadStatus("");
       renderFiles();
     });
@@ -266,40 +291,87 @@ async function loadFiles() {
     throw error;
   }
   sessionFiles = response.files;
-  if (selectedFileId && !sessionFiles.some((file) => file.file_id === selectedFileId)) {
-    selectedFileId = null;
+  for (const fileId of [...selectedFileIds]) {
+    if (!sessionFiles.some((file) => file.file_id === fileId)) {
+      selectedFileIds.delete(fileId);
+    }
   }
   renderFiles();
 }
 
-async function uploadFile() {
-  const file = reportUpload.files?.[0];
-  if (!file || sessionId === null || fileOperationInProgress) {
+async function uploadFiles(files) {
+  if (files.length === 0 || sessionId === null || fileOperationInProgress) {
     return;
   }
   fileOperationInProgress = true;
   updateControls();
-  setUploadStatus(`Uploading ${file.name}…`);
-  const body = new FormData();
-  body.append("file", file);
+  const failures = [];
   try {
-    const metadata = await fileRequest(`/sessions/${sessionId}/files`, {
-      method: "POST",
-      body,
-    });
-    sessionFiles.push(metadata);
-    setUploadStatus("");
-    renderFiles();
-  } catch (error) {
-    if (await recoverFromMissingSession(error)) {
-      return;
+    for (const [index, file] of files.entries()) {
+      const isImage = file.type.startsWith("image/");
+      const action = isImage ? "Uploading and transcribing" : "Uploading";
+      const progress = files.length > 1 ? `${index + 1} of ${files.length}: ` : "";
+      setUploadStatus(`${action} ${progress}${file.name}…`);
+      const body = new FormData();
+      body.append("file", file);
+      try {
+        const metadata = await fileRequest(`/sessions/${sessionId}/files`, {
+          method: "POST",
+          body,
+        });
+        sessionFiles.push(metadata);
+        renderFiles();
+      } catch (error) {
+        if (await recoverFromMissingSession(error)) {
+          return;
+        }
+        // One bad file must not stop the rest of the batch.
+        failures.push(`${file.name}: ${error.message}`);
+      }
     }
-    setUploadStatus(error.message, true);
+    setUploadStatus(failures.join("; "), failures.length > 0);
   } finally {
     reportUpload.value = "";
     fileOperationInProgress = false;
     updateControls();
   }
+}
+
+function dragCarriesFiles(event) {
+  return Array.from(event.dataTransfer?.types ?? []).includes("Files");
+}
+
+let dragDepth = 0;
+
+function uploadsAvailable() {
+  return sessionId !== null && !reportUpload.disabled && !filesPanel.hidden;
+}
+
+function clearDragActive() {
+  dragDepth = 0;
+  form.classList.remove("drag-active");
+}
+
+function handleFileDrop(event) {
+  event.preventDefault();
+  const files = Array.from(event.dataTransfer?.files ?? []);
+  clearDragActive();
+  if (files.length === 0) {
+    return;
+  }
+  if (fileOperationInProgress) {
+    setUploadStatus("Wait for the current upload to finish.", true);
+    return;
+  }
+  if (requestInProgress) {
+    setUploadStatus("Wait for the reply to finish.", true);
+    return;
+  }
+  if (!uploadsAvailable()) {
+    setUploadStatus("File uploads aren't available right now.", true);
+    return;
+  }
+  uploadFiles(files);
 }
 
 async function deleteFile(file) {
@@ -316,9 +388,7 @@ async function deleteFile(file) {
       method: "DELETE",
     });
     sessionFiles = sessionFiles.filter((item) => item.file_id !== file.file_id);
-    if (selectedFileId === file.file_id) {
-      selectedFileId = null;
-    }
+    selectedFileIds.delete(file.file_id);
     setUploadStatus("");
     renderFiles();
   } catch (error) {
@@ -342,11 +412,11 @@ function renderWelcome() {
   item.append(mark);
 
   const copy = document.createElement("div");
-  copy.append(createTextElement("h3", "Ask about policies or a report"));
+  copy.append(createTextElement("h3", "Ask about policies or upload a file"));
   copy.append(
     createTextElement(
       "p",
-      "Ask a policy question, or upload a report and select it when you want the assistant to use it.",
+      "Ask a policy question, or upload an MC or a receipt and select it when you want the assistant to check it.",
     ),
   );
   item.append(copy);
@@ -390,14 +460,21 @@ function renderResponseText(container, text) {
   container.append(fragment);
 }
 
-function appendMessage(role, text, status = "", filename = "", shouldScroll = true) {
+function appendMessage(
+  role,
+  text,
+  status = "",
+  filename = "",
+  shouldScroll = true,
+  ruleResults = [],
+) {
   removeWelcome();
   const item = document.createElement("li");
   item.className = `message message-${role}`;
 
   const heading = createTextElement(
     "p",
-    role === "user" ? "You" : "Toy app",
+    role === "user" ? "You" : "HR Assistant",
     "message-role",
   );
   item.append(heading);
@@ -409,6 +486,9 @@ function appendMessage(role, text, status = "", filename = "", shouldScroll = tr
   body.className = "message-body";
   if (role === "assistant") {
     renderResponseText(body, text);
+    if (ruleResults.length > 0) {
+      body.append(renderRuleResults(ruleResults));
+    }
   } else {
     body.append(createTextElement("p", text));
     if (filename) {
@@ -510,6 +590,70 @@ function renderSources(retrievedChunks, searchCount) {
   return sourceIds;
 }
 
+function policyHref(chunkId) {
+  return `/policies#${chunkId.replace("#", "-")}`;
+}
+
+// The labels read as guidance for the employee, because a review is never an
+// approval of a claim or of sick leave.
+const ruleOutcomeLabels = {
+  met: "Meets this rule",
+  not_met: "Doesn't meet this rule",
+  cannot_tell: "Can't tell from the attachment",
+};
+
+function formatLocator(locator) {
+  if (locator.kind === "page") {
+    return `page ${locator.page_number}`;
+  }
+  // A plain text file has no headings, so its one block is named "Document".
+  // An image is transcribed into one block named "Transcription".
+  // A Markdown file's text before its first heading also gets this name, and
+  // the locator cannot tell the two apart, so "whole file" is the safe label.
+  if (locator.section === "Document") {
+    return "whole file";
+  }
+  if (locator.section === "Transcription") {
+    return "transcription";
+  }
+  return `section ${locator.section}`;
+}
+
+function renderRuleResults(ruleResults) {
+  const list = document.createElement("ul");
+  list.className = "rule-results";
+  list.setAttribute("aria-label", "Rule results");
+  for (const result of ruleResults) {
+    const item = document.createElement("li");
+    item.className = `rule-result rule-${result.outcome.replaceAll("_", "-")}`;
+    const header = document.createElement("div");
+    header.className = "rule-result-header";
+    const rule = createTextElement("a", result.rule, "rule-id");
+    rule.href = policyHref(result.rule);
+    rule.setAttribute("aria-label", `Open ${result.rule} on the Policies page`);
+    const label = ruleOutcomeLabels[result.outcome] ?? result.outcome.replaceAll("_", " ");
+    header.append(rule, createTextElement("span", label, "rule-outcome"));
+    item.append(header);
+    if (result.evidence) {
+      const filename = sessionFiles.find((file) => file.file_id === result.evidence.file_id)?.filename
+        ?? result.evidence.file_id;
+      const evidence = document.createElement("blockquote");
+      evidence.className = "rule-evidence";
+      evidence.append(createTextElement("p", result.evidence.excerpt));
+      evidence.append(
+        createTextElement(
+          "p",
+          `${filename} · ${formatLocator(result.evidence.locator)}`,
+          "rule-evidence-locator",
+        ),
+      );
+      item.append(evidence);
+    }
+    list.append(item);
+  }
+  return list;
+}
+
 function renderCitations(values, sourceIds) {
   citations.replaceChildren();
   if (values.length === 0) {
@@ -537,8 +681,18 @@ function renderCitations(values, sourceIds) {
         scrollToElement(source);
       });
       item.append(button);
+      const link = createTextElement("a", "Open policy", "citation-link");
+      link.href = policyHref(value);
+      link.setAttribute("aria-label", `Open ${value} on the Policies page`);
+      item.append(link);
     } else {
-      item.append(createTextElement("span", value, "muted-item"));
+      const link = createTextElement("a", value, "citation-link");
+      link.href = policyHref(value);
+      link.setAttribute(
+        "aria-label",
+        `Open ${value} on the Policies page. This passage was not among the retrieved sources.`,
+      );
+      item.append(link);
     }
     citations.append(item);
   }
@@ -556,18 +710,6 @@ function renderTurnDetails(result) {
 
   const sourceIds = renderSources(result.retrieved_chunks, result.searches);
   renderCitations(result.citations, sourceIds);
-  renderList(
-    reportReferences,
-    (result.report_references || []).map((reference) => {
-      const filename = sessionFiles.find((file) => file.file_id === reference.file_id)?.filename
-        ?? reference.file_id;
-      const locator = reference.locator.kind === "page"
-        ? `page ${reference.locator.page_number}`
-        : `section ${reference.locator.section}`;
-      return `${filename} · ${locator}: ${reference.excerpt}`;
-    }),
-    "No report references returned.",
-  );
   renderList(
     actions,
     result.action_summaries.map(
@@ -621,7 +763,6 @@ function resetDetails() {
   modelAction.textContent = "—";
   citations.replaceChildren();
   sources.replaceChildren();
-  reportReferences.replaceChildren();
   actions.replaceChildren();
   executionSteps.replaceChildren();
   modelActions.replaceChildren();
@@ -650,7 +791,7 @@ async function createSession(resumeId = null, replaceUrl = false, notice = "") {
   setStatus(resumeId === null ? "Creating a new session…" : "Loading session…");
   sessionId = null;
   isReadOnly = false;
-  selectedFileId = null;
+  selectedFileIds.clear();
   sessionFiles = [];
   filesPanel.hidden = true;
   renderFiles();
@@ -685,7 +826,7 @@ async function createSession(resumeId = null, replaceUrl = false, notice = "") {
     }
     try {
       const capabilities = await apiRequest("/capabilities");
-      filesPanel.hidden = !capabilities.actions.includes("route_analysis");
+      filesPanel.hidden = !capabilities.actions.includes("route_mc_review");
       if (!filesPanel.hidden) {
         await loadFiles();
       }
@@ -712,8 +853,8 @@ async function submitMessage(event) {
     return;
   }
 
-  const attachedFile = sessionFiles.find((file) => file.file_id === selectedFileId);
-  appendMessage("user", message, "", attachedFile?.filename ?? "");
+  const attachedFiles = sessionFiles.filter((file) => selectedFileIds.has(file.file_id));
+  appendMessage("user", message, "", attachedFiles.map((file) => file.filename).join(", "));
   messageInput.value = "";
   setBusy(true);
   setStatus("Reviewing your message and preparing a response…");
@@ -721,10 +862,17 @@ async function submitMessage(event) {
   try {
     const response = await apiRequest(`/sessions/${sessionId}/messages`, {
       method: "POST",
-      body: JSON.stringify({ message, file_ids: selectedFileId ? [selectedFileId] : [] }),
+      body: JSON.stringify({ message, file_ids: [...selectedFileIds] }),
     });
     workingIndicator.remove();
-    appendMessage("assistant", response.result.message, resultStatusLabel(response.result));
+    appendMessage(
+      "assistant",
+      response.result.message,
+      resultStatusLabel(response.result),
+      "",
+      true,
+      response.result.rule_results || [],
+    );
     renderTurnDetails(response.result);
     setStatus("Turn complete.");
   } catch (error) {
@@ -733,17 +881,17 @@ async function submitMessage(event) {
       return;
     }
     if (isMissingReport(error)) {
-      const lost = attachedFile?.filename ?? "The selected report";
+      const lost = attachedFiles.length === 1 ? attachedFiles[0].filename : "A selected file";
       const explanation = `${lost} is no longer available and was removed from this session.`;
       appendMessage("assistant", explanation, "request_error");
       setStatus(explanation, true);
-      selectedFileId = null;
     } else {
       appendMessage("assistant", error.message, "request_error");
       setStatus(error.message, true);
     }
     messageInput.value = message;
-    if (attachedFile) {
+    if (attachedFiles.length > 0) {
+      // Reloading the list also drops any selected file that is gone.
       await loadFiles().catch(() => {});
     }
   } finally {
@@ -830,7 +978,49 @@ document.addEventListener("keydown", (event) => {
 exportButton.addEventListener("click", exportSession);
 langfuseButton.addEventListener("click", openInLangfuse);
 uploadButton.addEventListener("click", () => reportUpload.click());
-reportUpload.addEventListener("change", uploadFile);
+reportUpload.addEventListener("change", () => uploadFiles([...reportUpload.files]));
+form.addEventListener("dragenter", (event) => {
+  if (dragCarriesFiles(event)) {
+    event.preventDefault();
+    dragDepth += 1;
+    if (uploadsAvailable()) {
+      form.classList.add("drag-active");
+    }
+  }
+});
+form.addEventListener("dragover", (event) => {
+  if (dragCarriesFiles(event)) {
+    event.preventDefault();
+    if (uploadsAvailable()) {
+      form.classList.add("drag-active");
+    }
+  }
+});
+form.addEventListener("dragleave", (event) => {
+  if (dragCarriesFiles(event)) {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) {
+      form.classList.remove("drag-active");
+    }
+  }
+});
+form.addEventListener("drop", (event) => {
+  if (dragCarriesFiles(event)) {
+    handleFileDrop(event);
+  }
+});
+// Without these, dropping a file outside the composer makes the browser open it.
+window.addEventListener("dragover", (event) => {
+  if (dragCarriesFiles(event)) {
+    event.preventDefault();
+  }
+});
+window.addEventListener("drop", (event) => {
+  if (dragCarriesFiles(event)) {
+    event.preventDefault();
+    clearDragActive();
+  }
+});
 messageInput.addEventListener("input", updateControls);
 messageInput.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {

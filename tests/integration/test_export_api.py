@@ -104,7 +104,7 @@ def test_export_session_with_file_returns_zip() -> None:
     created: Response = client.post("/api/v1/sessions")
     session_id = created.json()["session_id"]
 
-    content = b"# Analysis\nKey finding."
+    content = b"# Receipt\nTaxi fare $12."
     uploaded: Response = client.post(
         f"/api/v1/sessions/{session_id}/files",
         files={"file": ("report.md", content, "text/markdown")},

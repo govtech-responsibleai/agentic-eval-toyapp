@@ -311,12 +311,3 @@ def log_process_memory(*, event: str, ledger_bytes: int) -> None:
         peak_rss_bytes(),
         ledger_bytes,
     )
-
-
-def log_report_text_export(*, exported: bool) -> None:
-    """Say once at startup whether traces will carry uploaded report text."""
-    LOGGER.info(
-        "toyapp_trace event=report_text_policy report_text=%s setting=%s",
-        "exported" if exported else "redacted",
-        "TOYAPP_LANGFUSE_INCLUDE_REPORT_TEXT",
-    )

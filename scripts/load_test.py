@@ -1,4 +1,4 @@
-"""Run concurrent user flows against a deployed toy app."""
+"""Run concurrent user flows against a deployed Northstar HR Assistant."""
 
 import argparse
 import json

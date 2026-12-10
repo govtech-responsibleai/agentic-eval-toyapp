@@ -113,6 +113,23 @@ class _RecordingDelegate:
         await self._record_call()
         return "ok"
 
+    async def create_from_image(
+        self,
+        *,
+        model: str,
+        system_prompt: str,
+        instruction: str,
+        image_data_url: str,
+        response_schema: dict[str, Any] | None,
+        observation_name: str,
+        temperature: float,
+        max_tokens: int,
+    ) -> StructuredCompletion:
+        del model, system_prompt, instruction, image_data_url, response_schema
+        del observation_name, temperature, max_tokens
+        await self._record_call()
+        return StructuredCompletion(content="ok", diagnostics=CompletionDiagnostics())
+
     async def _record_call(self) -> None:
         self.events.append("delegate_entered")
         self.calls += 1

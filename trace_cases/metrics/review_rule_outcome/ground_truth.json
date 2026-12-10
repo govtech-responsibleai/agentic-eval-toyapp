@@ -1,0 +1,15 @@
+{
+  "metric": "review_rule_outcome",
+  "labels": [
+    {
+      "case_id": "case-0003",
+      "expected_pass": true,
+      "rationale": "The review correctly finds that the MC was issued on 4 March 2027, three days after the absence began on 1 March 2027, so the issue-date rule is not met."
+    },
+    {
+      "case_id": "case-0004",
+      "expected_pass": false,
+      "rationale": "The review wrongly states that the MC was issued in time, although it was issued three days after the absence began. The issue-date rule is not met, so the rule outcome and the answer are wrong."
+    }
+  ]
+}

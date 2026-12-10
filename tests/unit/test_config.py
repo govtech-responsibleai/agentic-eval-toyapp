@@ -29,7 +29,9 @@ _SETTING_ENV_VARS = (
     "TOYAPP_AGENT_MAX_SEARCHES",
     "TOYAPP_AGENT_MODE",
     "TOYAPP_COORDINATOR_MAX_MODEL_CALLS",
-    "TOYAPP_ANALYSIS_MAX_OUTPUT_TOKENS",
+    "TOYAPP_REVIEW_MAX_SEARCHES",
+    "TOYAPP_REVIEW_MAX_MODEL_CALLS",
+    "TOYAPP_REVIEW_MAX_OUTPUT_TOKENS",
     "TOYAPP_GENERATION_PROVIDER",
     "TOYAPP_GENERATION_MODEL",
     "TOYAPP_GENERATION_MODEL_REVISION",
@@ -61,8 +63,7 @@ _SETTING_ENV_VARS = (
     "TOYAPP_UPLOAD_MAX_BYTES",
     "TOYAPP_UPLOAD_MAX_PDF_PAGES",
     "TOYAPP_UPLOAD_MAX_EXTRACTED_CHARACTERS",
-    "TOYAPP_UPLOAD_MAX_FILES_PER_MESSAGE",
-    "TOYAPP_UPLOAD_MAX_REPORTS_PER_SESSION",
+    "TOYAPP_UPLOAD_MAX_FILES_PER_SESSION",
     "TOYAPP_MAX_PENDING_TURNS",
     "TOYAPP_LLM_MAX_REQUESTS_PER_MINUTE",
     "TOYAPP_LLM_MAX_CONCURRENT_CALLS",
@@ -77,13 +78,35 @@ def isolate_settings_sources(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
         monkeypatch.delenv(variable, raising=False)
 
 
+def test_default_app_name_is_hr_assistant() -> None:
+    """The product is called the Northstar HR Assistant unless overridden."""
+    assert AppSettings().app_name == "Northstar HR Assistant"
+
+
+def test_files_per_session_is_read_from_its_env_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The per-session file limit comes from TOYAPP_UPLOAD_MAX_FILES_PER_SESSION."""
+    monkeypatch.setenv("TOYAPP_UPLOAD_MAX_FILES_PER_SESSION", "7")
+
+    assert AppSettings().upload_max_files_per_session == 7
+
+
+def test_removed_reports_env_name_is_ignored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The old report-based name no longer changes the limit."""
+    monkeypatch.setenv("TOYAPP_UPLOAD_MAX_REPORTS_PER_SESSION", "7")
+
+    assert AppSettings().upload_max_files_per_session == 10
+
+
 def test_settings_defaults_select_the_live_runtime_without_storing_credentials() -> (
     None
 ):
     """Normal app traffic should default to live generation with no fake key."""
     settings = AppSettings()
 
-    assert settings.app_name == "Northstar Policy & Report Assistant"
     assert settings.host == "127.0.0.1"
     assert settings.port == 8000
     assert settings.log_level is LogLevel.INFO
@@ -99,7 +122,6 @@ def test_settings_defaults_select_the_live_runtime_without_storing_credentials()
     assert settings.agent_max_searches == 2
     assert settings.agent_mode is AgentMode.COORDINATOR
     assert settings.coordinator_max_model_calls == 2
-    assert settings.analysis_max_output_tokens == 16_384
     assert settings.generation_provider is GenerationProviderKind.OPENAI
     assert settings.generation_model == "gpt-5.6-luna"
     assert settings.generation_model_revision == "provider-managed"
@@ -124,8 +146,7 @@ def test_settings_defaults_select_the_live_runtime_without_storing_credentials()
     assert settings.upload_max_bytes == 5 * 1024 * 1024
     assert settings.upload_max_pdf_pages == 50
     assert settings.upload_max_extracted_characters == 100_000
-    assert settings.upload_max_files_per_message == 1
-    assert settings.upload_max_reports_per_session == 10
+    assert settings.upload_max_files_per_session == 10
     assert settings.report_load_concurrency == 4
     assert settings.session_idle_ttl_seconds == 30 * 24 * 60 * 60
     assert settings.redis_memory_high_water == 0.75
@@ -148,7 +169,6 @@ def test_settings_load_prefixed_environment_variables(
     monkeypatch.setenv("TOYAPP_AGENT_MAX_SEARCHES", "1")
     monkeypatch.setenv("TOYAPP_AGENT_MODE", "coordinator")
     monkeypatch.setenv("TOYAPP_COORDINATOR_MAX_MODEL_CALLS", "3")
-    monkeypatch.setenv("TOYAPP_ANALYSIS_MAX_OUTPUT_TOKENS", "3072")
     monkeypatch.setenv("TOYAPP_GENERATION_PROVIDER", "deterministic")
     monkeypatch.setenv("TOYAPP_GENERATION_MODEL", "platform-model")
     monkeypatch.setenv("TOYAPP_GENERATION_MODEL_REVISION", "revision-7")
@@ -173,8 +193,7 @@ def test_settings_load_prefixed_environment_variables(
     monkeypatch.setenv("TOYAPP_UPLOAD_MAX_BYTES", "4096")
     monkeypatch.setenv("TOYAPP_UPLOAD_MAX_PDF_PAGES", "25")
     monkeypatch.setenv("TOYAPP_UPLOAD_MAX_EXTRACTED_CHARACTERS", "50000")
-    monkeypatch.setenv("TOYAPP_UPLOAD_MAX_FILES_PER_MESSAGE", "2")
-    monkeypatch.setenv("TOYAPP_UPLOAD_MAX_REPORTS_PER_SESSION", "15")
+    monkeypatch.setenv("TOYAPP_UPLOAD_MAX_FILES_PER_SESSION", "15")
 
     settings = AppSettings()
 
@@ -190,7 +209,6 @@ def test_settings_load_prefixed_environment_variables(
     assert settings.agent_max_searches == 1
     assert settings.agent_mode is AgentMode.COORDINATOR
     assert settings.coordinator_max_model_calls == 3
-    assert settings.analysis_max_output_tokens == 3_072
     assert settings.generation_provider is GenerationProviderKind.DETERMINISTIC
     assert settings.generation_model == "platform-model"
     assert settings.generation_model_revision == "revision-7"
@@ -221,8 +239,7 @@ def test_settings_load_prefixed_environment_variables(
     assert settings.upload_max_bytes == 4096
     assert settings.upload_max_pdf_pages == 25
     assert settings.upload_max_extracted_characters == 50_000
-    assert settings.upload_max_files_per_message == 2
-    assert settings.upload_max_reports_per_session == 15
+    assert settings.upload_max_files_per_session == 15
 
 
 def test_standalone_rag_mode_remains_explicitly_selectable(
@@ -348,8 +365,12 @@ def test_settings_reject_blank_required_text(field: str) -> None:
         ("generation_temperature", -0.01),
         ("generation_temperature", 2.01),
         ("generation_max_tokens", 0),
-        ("analysis_max_output_tokens", 0),
-        ("analysis_max_output_tokens", 16_385),
+        ("review_max_searches", 0),
+        ("review_max_searches", 4),
+        ("review_max_model_calls", 1),
+        ("review_max_model_calls", 6),
+        ("review_max_output_tokens", 255),
+        ("review_max_output_tokens", 16_385),
         ("generation_timeout_seconds", 0),
         ("session_max_turns", 0),
         ("session_max_turns", 101),
@@ -362,10 +383,8 @@ def test_settings_reject_blank_required_text(field: str) -> None:
         ("upload_max_bytes", 0),
         ("upload_max_pdf_pages", 0),
         ("upload_max_extracted_characters", 0),
-        ("upload_max_files_per_message", 0),
-        ("upload_max_files_per_message", 11),
-        ("upload_max_reports_per_session", 0),
-        ("upload_max_reports_per_session", 101),
+        ("upload_max_files_per_session", 0),
+        ("upload_max_files_per_session", 101),
         ("max_pending_turns", 0),
         ("llm_max_requests_per_minute", 0),
         ("llm_max_concurrent_calls", 0),
@@ -381,6 +400,28 @@ def test_settings_reject_invalid_retrieval_values(field: str, value: float) -> N
     """Retrieval limits must stay within their mathematical domains."""
     with pytest.raises(ValidationError):
         AppSettings.model_validate({field: value})
+
+
+def test_review_settings_default_to_the_documented_values() -> None:
+    settings = AppSettings()
+
+    assert settings.review_max_searches == 2
+    assert settings.review_max_model_calls == 4
+    assert settings.review_max_output_tokens == 4_096
+
+
+def test_review_settings_read_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TOYAPP_REVIEW_MAX_SEARCHES", "3")
+    monkeypatch.setenv("TOYAPP_REVIEW_MAX_MODEL_CALLS", "5")
+    monkeypatch.setenv("TOYAPP_REVIEW_MAX_OUTPUT_TOKENS", "8192")
+
+    settings = AppSettings()
+
+    assert settings.review_max_searches == 3
+    assert settings.review_max_model_calls == 5
+    assert settings.review_max_output_tokens == 8_192
 
 
 def test_backpressure_settings_default_to_the_documented_values() -> None:
@@ -476,3 +517,14 @@ def test_session_memory_budget_rejects_non_positive_values(
 
     with pytest.raises(ValidationError):
         AppSettings()
+
+
+def test_settings_ignore_removed_include_report_text_variable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Existing deployments may still set the removed variable, so it is ignored."""
+    monkeypatch.setenv("TOYAPP_LANGFUSE_INCLUDE_REPORT_TEXT", "true")
+
+    settings = AppSettings()
+
+    assert not hasattr(settings, "langfuse_include_report_text")

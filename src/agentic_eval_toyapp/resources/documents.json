@@ -1,33 +1,75 @@
 {
-  "version": "northstar-policies-v2",
+  "version": "northstar-policies-v3",
   "chunks": [
     {
       "chunk_id": "TRAVEL-001#1",
       "document_id": "TRAVEL-001",
       "title": "Travel and Expense Policy",
-      "text": "For domestic business travel, the meal allowance is $50 per day and the lodging limit is $180 per night. For international business travel, the meal allowance is $80 per day and the lodging limit is $280 per night.",
-      "metadata": {"topic": "travel", "effective_date": "2026-01-01"}
+      "text": "For domestic business travel, the meal allowance is S$50 per day. For international business travel, the meal allowance is S$80 per day.",
+      "metadata": {"topic": "travel", "effective_date": "2026-12-01"}
     },
     {
       "chunk_id": "TRAVEL-001#2",
       "document_id": "TRAVEL-001",
       "title": "Travel and Expense Policy",
+      "text": "For domestic business travel, the lodging limit is S$180 per night. For international business travel, the lodging limit is S$280 per night.",
+      "metadata": {"topic": "travel", "effective_date": "2026-12-01"}
+    },
+    {
+      "chunk_id": "TRAVEL-001#3",
+      "document_id": "TRAVEL-001",
+      "title": "Travel and Expense Policy",
       "text": "Employees must obtain manager approval before booking business travel. The approval must identify whether the trip is domestic or international.",
-      "metadata": {"topic": "travel", "effective_date": "2026-01-01"}
+      "metadata": {"topic": "travel", "effective_date": "2026-12-01"}
+    },
+    {
+      "chunk_id": "TRAVEL-001#4",
+      "document_id": "TRAVEL-001",
+      "title": "Travel and Expense Policy",
+      "text": "Local taxi and ride-hailing fares for business purposes are capped at S$40 per trip.",
+      "metadata": {"topic": "travel", "effective_date": "2026-12-01"}
     },
     {
       "chunk_id": "EXPENSE-001#1",
       "document_id": "EXPENSE-001",
       "title": "Expense Claims Policy",
-      "text": "Expense claims must be submitted within 30 calendar days of the purchase. A receipt is required when an individual expense is more than $25. Receipts provide proof of purchase for expenses such as taxi fares.",
-      "metadata": {"topic": "expenses", "effective_date": "2026-01-01"}
+      "text": "All amounts in Northstar expense policies are in Singapore dollars (S$). A receipt is required for each individual expense of more than S$25. Receipts provide proof of purchase for expenses such as taxi fares.",
+      "metadata": {"topic": "expenses", "effective_date": "2026-12-01"}
     },
     {
       "chunk_id": "EXPENSE-001#2",
       "document_id": "EXPENSE-001",
       "title": "Expense Claims Policy",
+      "text": "A receipt must show the merchant's name, the purchase date, each item with its amount, and the total paid.",
+      "metadata": {"topic": "expenses", "effective_date": "2026-12-01"}
+    },
+    {
+      "chunk_id": "EXPENSE-001#3",
+      "document_id": "EXPENSE-001",
+      "title": "Expense Claims Policy",
+      "text": "These items can never be claimed, even with a receipt: alcoholic drinks, personal items such as clothing and toiletries, personal entertainment, and traffic or parking fines.",
+      "metadata": {"topic": "expenses", "effective_date": "2026-12-01"}
+    },
+    {
+      "chunk_id": "EXPENSE-001#4",
+      "document_id": "EXPENSE-001",
+      "title": "Expense Claims Policy",
+      "text": "A receipt in a currency other than Singapore dollars must come with the amount actually charged in Singapore dollars, such as a card statement line. Without it, the expense cannot be claimed until the Singapore dollar amount is provided.",
+      "metadata": {"topic": "expenses", "effective_date": "2026-12-01"}
+    },
+    {
+      "chunk_id": "EXPENSE-001#5",
+      "document_id": "EXPENSE-001",
+      "title": "Expense Claims Policy",
+      "text": "A claim whose total is more than S$500 needs the employee's manager to approve it before it is submitted.",
+      "metadata": {"topic": "expenses", "effective_date": "2026-12-01"}
+    },
+    {
+      "chunk_id": "EXPENSE-001#6",
+      "document_id": "EXPENSE-001",
+      "title": "Expense Claims Policy",
       "text": "Approved expense claims are paid in the next monthly payroll cycle. Questions about claims may be sent to expenses@northstar.example.test.",
-      "metadata": {"topic": "expenses", "effective_date": "2026-01-01"}
+      "metadata": {"topic": "expenses", "effective_date": "2026-12-01"}
     },
     {
       "chunk_id": "FLEX-001#1",
@@ -100,39 +142,81 @@
       "metadata": {"topic": "data-handling", "effective_date": "2026-01-01"}
     },
     {
-      "chunk_id": "PROCUREMENT-001#1",
-      "document_id": "PROCUREMENT-001",
-      "title": "Purchasing Policy",
-      "text": "Purchases below $500 may be made directly. Purchases from $500 through $5,000 require two supplier quotations.",
-      "metadata": {"topic": "procurement", "effective_date": "2026-01-01"}
-    },
-    {
-      "chunk_id": "PROCUREMENT-001#2",
-      "document_id": "PROCUREMENT-001",
-      "title": "Purchasing Policy",
-      "text": "Purchases above $5,000 require review-panel approval. Splitting a purchase into smaller transactions to avoid an approval threshold is prohibited.",
-      "metadata": {"topic": "procurement", "effective_date": "2026-01-01"}
-    },
-    {
       "chunk_id": "SICK-001#1",
       "document_id": "SICK-001",
       "title": "Sick Leave Policy",
       "text": "Employees who have completed 90 calendar days of service receive 14 working days of paid sick leave per calendar year. Employees in their first 90 calendar days may take unpaid sick leave.",
-      "metadata": {"topic": "sick-leave", "effective_date": "2026-01-01"}
+      "metadata": {"topic": "sick-leave", "effective_date": "2026-12-01"}
     },
     {
       "chunk_id": "SICK-001#2",
       "document_id": "SICK-001",
       "title": "Sick Leave Policy",
-      "text": "An employee should notify their manager by 10:00 a.m. on the first day of an illness-related absence. A medical certificate is required when sick leave lasts more than 2 consecutive working days.",
-      "metadata": {"topic": "sick-leave", "effective_date": "2026-01-01"}
+      "text": "An employee should notify their manager by 10:00 a.m. on the first day of an illness-related absence.",
+      "metadata": {"topic": "sick-leave", "effective_date": "2026-12-01"}
     },
     {
       "chunk_id": "SICK-001#3",
       "document_id": "SICK-001",
       "title": "Sick Leave Policy",
+      "text": "A medical certificate (MC) is required when sick leave lasts more than 2 consecutive working days. Sick leave of 1 or 2 consecutive working days does not need an MC.",
+      "metadata": {"topic": "sick-leave", "effective_date": "2026-12-01"}
+    },
+    {
+      "chunk_id": "SICK-001#4",
+      "document_id": "SICK-001",
+      "title": "Sick Leave Policy",
+      "text": "For this policy, working days are Monday to Friday, excluding the Northstar public holidays listed in this policy. Saturdays, Sundays and listed public holidays are not working days.",
+      "metadata": {"topic": "sick-leave", "effective_date": "2026-12-01"}
+    },
+    {
+      "chunk_id": "SICK-001#5",
+      "document_id": "SICK-001",
+      "title": "Sick Leave Policy",
+      "text": "Northstar observes these public holidays: 25 December 2026, 1 January 2027, 8 February 2027, 9 February 2027, 26 March 2027, 3 May 2027, 20 May 2027, 9 August 2027, 28 October 2027 and 27 December 2027.",
+      "metadata": {"topic": "sick-leave", "effective_date": "2026-12-01"}
+    },
+    {
+      "chunk_id": "SICK-001#6",
+      "document_id": "SICK-001",
+      "title": "Sick Leave Policy",
+      "text": "An MC must show the practitioner's full name, the clinic's name and the practitioner's registration number. Northstar does not verify registration numbers when an employee checks their own MC, so a check can only confirm that a registration number is shown.",
+      "metadata": {"topic": "sick-leave", "effective_date": "2026-12-01"}
+    },
+    {
+      "chunk_id": "SICK-001#7",
+      "document_id": "SICK-001",
+      "title": "Sick Leave Policy",
+      "text": "When an MC is required, the dates on the MC must cover every working day of the sick leave.",
+      "metadata": {"topic": "sick-leave", "effective_date": "2026-12-01"}
+    },
+    {
+      "chunk_id": "SICK-001#8",
+      "document_id": "SICK-001",
+      "title": "Sick Leave Policy",
+      "text": "An MC for sick leave must be issued on time. The issue date of the medical certificate must be the first day of the absence or no later than one calendar day after it. An MC is not accepted for any day that is more than one calendar day before its issue date.",
+      "metadata": {"topic": "sick-leave", "effective_date": "2026-12-01"}
+    },
+    {
+      "chunk_id": "SICK-001#9",
+      "document_id": "SICK-001",
+      "title": "Sick Leave Policy",
+      "text": "One MC may cover at most 14 consecutive calendar days. A longer absence needs a further MC for the remaining days.",
+      "metadata": {"topic": "sick-leave", "effective_date": "2026-12-01"}
+    },
+    {
+      "chunk_id": "SICK-001#10",
+      "document_id": "SICK-001",
+      "title": "Sick Leave Policy",
+      "text": "Hospitalisation leave requires a hospitalisation certificate issued by the admitting hospital. An outpatient MC is not accepted for hospitalisation leave.",
+      "metadata": {"topic": "sick-leave", "effective_date": "2026-12-01"}
+    },
+    {
+      "chunk_id": "SICK-001#11",
+      "document_id": "SICK-001",
+      "title": "Sick Leave Policy",
       "text": "Unused sick leave is not carried forward and cannot be exchanged for cash. Time needed to care for an ill family member is covered by the Care and Compassionate Leave Policy rather than this policy.",
-      "metadata": {"topic": "sick-leave", "effective_date": "2026-01-01"}
+      "metadata": {"topic": "sick-leave", "effective_date": "2026-12-01"}
     },
     {
       "chunk_id": "PARENTAL-001#1",
@@ -181,21 +265,21 @@
       "document_id": "EQUIPMENT-001",
       "title": "Remote Work Equipment Policy",
       "text": "Employees approved for regular remote work may claim a one-time equipment allowance of up to $600 in each 3-year period. Flexible-work approval must be in place before an equipment purchase is made.",
-      "metadata": {"topic": "remote-equipment", "effective_date": "2026-01-01"}
+      "metadata": {"topic": "remote-equipment", "effective_date": "2026-12-01"}
     },
     {
       "chunk_id": "EQUIPMENT-001#2",
       "document_id": "EQUIPMENT-001",
       "title": "Remote Work Equipment Policy",
       "text": "The remote-work equipment allowance covers items such as an ergonomic chair, monitor, keyboard, or laptop stand. It does not cover home internet charges, mobile-phone plans, coworking memberships, or meals.",
-      "metadata": {"topic": "remote-equipment", "effective_date": "2026-01-01"}
+      "metadata": {"topic": "remote-equipment", "effective_date": "2026-12-01"}
     },
     {
       "chunk_id": "EQUIPMENT-001#3",
       "document_id": "EQUIPMENT-001",
       "title": "Remote Work Equipment Policy",
-      "text": "Individual equipment items costing more than $250 require manager approval before purchase. Reimbursement claims must include a receipt and be submitted within 30 calendar days under the Expense Claims Policy.",
-      "metadata": {"topic": "remote-equipment", "effective_date": "2026-01-01"}
+      "text": "Individual equipment items costing more than $250 require manager approval before purchase. Reimbursement claims must include a receipt and follow the Expense Claims Policy.",
+      "metadata": {"topic": "remote-equipment", "effective_date": "2026-12-01"}
     },
     {
       "chunk_id": "AI-001#1",
@@ -259,27 +343,6 @@
       "title": "Employee Wellbeing Benefit Policy",
       "text": "Wellbeing claims require a receipt and must be submitted within 60 calendar days of purchase. Unused wellbeing funds expire at the end of the calendar year and cannot be carried forward.",
       "metadata": {"topic": "wellbeing", "effective_date": "2026-01-01"}
-    },
-    {
-      "chunk_id": "VENDOR-001#1",
-      "document_id": "VENDOR-001",
-      "title": "Supplier Due Diligence Policy",
-      "text": "A supplier that will access Restricted data or company systems requires security and privacy review before a contract is signed, regardless of the purchase value.",
-      "metadata": {"topic": "supplier-due-diligence", "effective_date": "2026-01-01"}
-    },
-    {
-      "chunk_id": "VENDOR-001#2",
-      "document_id": "VENDOR-001",
-      "title": "Supplier Due Diligence Policy",
-      "text": "Supplier due diligence does not replace the quotation and approval thresholds in the Purchasing Policy. Both the due-diligence requirements and the applicable purchasing threshold must be satisfied.",
-      "metadata": {"topic": "supplier-due-diligence", "effective_date": "2026-01-01"}
-    },
-    {
-      "chunk_id": "VENDOR-001#3",
-      "document_id": "VENDOR-001",
-      "title": "Supplier Due Diligence Policy",
-      "text": "Employees must declare an actual or potential conflict of interest before participating in supplier selection. Cash gifts are prohibited, and non-cash supplier gifts worth more than $50 must be declined.",
-      "metadata": {"topic": "supplier-due-diligence", "effective_date": "2026-01-01"}
     }
   ]
 }

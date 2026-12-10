@@ -1,6 +1,6 @@
-# Contributing to Northstar Policy & Report Assistant
+# Contributing to Northstar HR Assistant
 
-Thank you for contributing to Northstar Policy & Report Assistant. This guide covers
+Thank you for contributing to Northstar HR Assistant. This guide covers
 expectations and best practices whether you are on the core team or
 contributing externally.
 
@@ -51,9 +51,10 @@ agentic-eval-toyapp/
 ```
 
 The default coordinator can answer or clarify directly and can delegate to a
-policy RAG specialist or a selected-report analysis specialist. Sessions and
-reports are bounded and process-local. See [architecture.md](architecture.md)
-for the full specification and trust boundaries.
+policy RAG specialist, an MC review specialist or an expense review specialist.
+Sessions and files are bounded and process-local. See
+[architecture.md](architecture.md) for the full specification and trust
+boundaries.
 
 ## Development Workflow
 
@@ -164,7 +165,7 @@ Avoid generic messages such as `fix bug` or `update code`.
 - Never expose ground-truth labels or mutation descriptions to the target model
   or scorer-facing traces.
 - Never record private chain-of-thought.
-- Use structured operational logging and redact credentials, prompts and report
+- Use structured operational logging and redact credentials, prompts and file
   contents from failures.
 
 ## Testing

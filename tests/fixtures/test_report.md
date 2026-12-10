@@ -1,6 +1,6 @@
 # Northstar Services Q2 2026 Service Review
 
-This is a synthetic management report for testing the Northstar report-analysis assistant. It covers Singapore operations from 1 April through 30 June 2026. Unless a section says otherwise, comparisons are with Q1 2026. Monetary figures are in Singapore dollars. The report records observations and data gaps; it does not establish that one operational change caused another.
+This is a synthetic management report for testing how the Northstar assistant reads long uploaded Markdown files. It covers Singapore operations from 1 April through 30 June 2026. Unless a section says otherwise, comparisons are with Q1 2026. Monetary figures are in Singapore dollars. The report records observations and data gaps; it does not establish that one operational change caused another.
 
 ## Executive overview
 

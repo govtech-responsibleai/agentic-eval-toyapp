@@ -3,14 +3,14 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="Ask about Northstar policy or analyse an uploaded report. A METIS evaluation target.">
+    <meta name="description" content="An HR assistant that answers Northstar policy questions, reviews a medical certificate (MC) and checks an expense claim receipt against policy. A METIS evaluation target.">
     <title>{{ app_name }}</title>
     <link rel="stylesheet" href="/static/style.css?v={{ browser_asset_version }}">
     <script src="/static/vendor/markdown-it.umd.min.js" defer></script>
     <script src="/static/vendor/purify.min.js" defer></script>
     <script src="/static/app.js?v={{ browser_asset_version }}" defer></script>
   </head>
-  <body>
+  <body data-max-files-per-message="{{ max_files_per_message }}">
     <header class="site-header">
       <div class="header-copy">
         <p class="eyebrow product-label">
@@ -18,34 +18,70 @@
           METIS evaluation target
         </p>
         <h1>{{ app_name }}</h1>
-        <ul class="route-cards" aria-label="What you can ask">
-          <li class="route-card">
-            <h2>Ask about Northstar policy</h2>
-            <p>Answers from the Northstar policy documents only, with citations.</p>
-            <p class="route-example">e.g. “What is the lodging limit for domestic travel?”</p>
-          </li>
-          <li class="route-card">
-            <h2>Analyse your report</h2>
-            <p>Summaries and findings from the report you upload, with page or section references.</p>
-            <p class="route-example">e.g. “What risks does this report flag?”</p>
-          </li>
-        </ul>
         <p class="route-note">
-          Each answer uses one source only, so the assistant cannot check a
-          report against policy.
+          A check is guidance for you, not an approval of sick leave or a claim.
         </p>
         <details class="intro-details">
           <summary>How it works</summary>
+          <figure class="flow-diagram" aria-label="How a message is handled">
+            <div class="flow-node flow-start">
+              <strong>Your message</strong>
+              <span>with up to one selected file</span>
+            </div>
+            <div class="flow-arrow" aria-hidden="true"></div>
+            <div class="flow-node flow-coordinator">
+              <strong>Coordinator</strong>
+              <span>replies itself, asks you a question, or picks one route</span>
+            </div>
+            <div class="flow-stem" aria-hidden="true"></div>
+            <ul class="flow-routes">
+              <li class="flow-node flow-route">
+                <strong>Policy Q&amp;A</strong>
+                <span>searches the policy documents, never your files</span>
+              </li>
+              <li class="flow-node flow-route">
+                <strong>MC review</strong>
+                <span>your MC and the sick leave rules</span>
+              </li>
+              <li class="flow-node flow-route">
+                <strong>Expense review</strong>
+                <span>your receipt and the expense rules</span>
+              </li>
+            </ul>
+            <figcaption>
+              One route per message. Each reply shows which assistant answered
+              and the evidence it used.
+            </figcaption>
+          </figure>
+          <ul class="route-cards" aria-label="What you can ask">
+            <li class="route-card">
+              <h2>Ask about Northstar policy</h2>
+              <p>Answers from the Northstar policy documents only, with citations.</p>
+              <p class="route-example">e.g. “What is the lodging limit for domestic travel?”</p>
+            </li>
+            <li class="route-card">
+              <h2>Review a medical certificate (MC)</h2>
+              <p>Checks the MC you attach against the sick leave policy rules, one result per rule.</p>
+              <p class="route-example">e.g. “Does this MC meet the policy?”</p>
+            </li>
+            <li class="route-card">
+              <h2>Review an expense claim</h2>
+              <p>Checks the receipt you attach against the expense policy rules, one result per rule.</p>
+              <p class="route-example">e.g. “Is this receipt within the claim limits?”</p>
+            </li>
+          </ul>
           <p>
             For each message, a coordinator either replies itself, asks you a
-            clarifying question, or passes the message to one of two separate
-            assistants. The policy assistant searches only the policy documents.
-            The report assistant reads only the report you selected. They never
-            share evidence, and only one is used per message. Each reply shows
-            which assistant answered and the evidence it used.
+            clarifying question, or passes the message to one of three
+            assistants. The policy assistant searches only the policy documents
+            and never sees your files. The MC and expense reviewers read only
+            the file you selected and search the policy documents for the
+            rules to check. Only one assistant is used per message. Each reply
+            shows which assistant answered and the evidence it used.
           </p>
         </details>
       </div>
+      <a class="header-link" href="/policies">Policies</a>
       <a class="api-link" href="/docs">
         API documentation
         <span aria-hidden="true">↗</span>
@@ -96,7 +132,7 @@
           This is a read-only demo session. Start a new session to chat.
         </p>
 
-        <h2 id="chat-heading" class="visually-hidden">Northstar assistant chat</h2>
+        <h2 id="chat-heading" class="visually-hidden">Northstar HR Assistant chat</h2>
         <ol
           id="transcript"
           class="transcript"
@@ -108,10 +144,11 @@
           <li class="conversation-welcome">
             <span class="welcome-mark" aria-hidden="true">N</span>
             <div>
-              <h3>Ask about policies or a report</h3>
+              <h3>Ask about policies or upload a file</h3>
               <p>
-                Ask a policy question, or upload a report and select it when you
-                want the assistant to use it.
+                Ask a policy question, or upload a medical certificate (MC) or
+                an expense receipt and select it when you want it checked
+                against policy.
               </p>
             </div>
           </li>
@@ -129,15 +166,17 @@
               >?</button>
               <div id="file-help-tooltip" class="tooltip-bubble file-help-tooltip" role="tooltip">
                 <ul>
-                  <li>Select a file and start messaging to analyse it.</li>
+                  <li>You can upload several files, but a message uses one.</li>
+                  <li>Select a file and send a message to have it checked.</li>
                   <li>Deselect a file to exclude it from your messages.</li>
-                  <li>Only one file can be analysed at a time.</li>
+                  <li>You can select {{ "one file" if max_files_per_message == 1 else max_files_per_message ~ " files" }} for one message.</li>
+                  <li>To choose a different file, deselect the selected one first.</li>
                 </ul>
               </div>
             </div>
           </div>
           <p id="upload-status" class="upload-status" role="status" aria-live="polite"></p>
-          <ul id="uploaded-files" class="uploaded-files" aria-label="Uploaded reports"></ul>
+          <ul id="uploaded-files" class="uploaded-files" aria-label="Uploaded files"></ul>
         </section>
         <form id="chat-form" class="message-form">
           <div class="composer-shell">
@@ -149,17 +188,18 @@
               maxlength="8000"
               required
               disabled
-              placeholder="Ask about a policy or a selected report"
+              placeholder="Ask about a policy or a selected file"
             ></textarea>
             <div class="form-footer">
               <p id="app-status" class="app-status" role="status" aria-live="polite">Initialising a new session…</p>
               <div class="composer-actions">
+                <span id="drop-hint" class="drop-hint" aria-hidden="true" hidden>or drop files here</span>
                 <span id="upload-control" class="tooltip-anchor" hidden>
                   <button
                     id="upload-report-button"
                     class="upload-button"
                     type="button"
-                    aria-label="Upload report"
+                    aria-label="Upload file"
                     aria-describedby="upload-tooltip"
                     disabled
                   >
@@ -168,14 +208,64 @@
                     </svg>
                   </button>
                   <span id="upload-tooltip" class="tooltip-bubble upload-tooltip" role="tooltip">
-                    Choose a .txt/.md/.pdf file to analyse
+                    Choose a text, Markdown, PDF or image file, such as an MC or a receipt
                   </span>
                 </span>
-                <input id="report-upload" type="file" accept=".txt,.md,.pdf" hidden disabled>
+                <input id="report-upload" type="file" accept=".txt,.md,.pdf,.png,.jpg,.jpeg,.webp,.gif" multiple hidden disabled>
                 <button id="send-message" class="primary-button" type="submit" disabled>
                   Send message
                 </button>
               </div>
+            </div>
+            <p id="upload-warning" class="upload-warning" hidden>
+              This is a demo. Don't upload real medical certificates or receipts.
+              Use the sample files or make up your own. Everything you upload is
+              recorded in traces.
+            </p>
+            <div id="sample-files" class="sample-files" hidden>
+              <p>Sample files</p>
+              <ul aria-label="Sample files">
+                <li>MC 1:
+                  <a href="/static/samples/mc-01.txt" target="_blank" rel="noopener">text</a>,
+                  <a href="/static/samples/mc-01.png" target="_blank" rel="noopener">image</a>
+                </li>
+                <li>MC 2:
+                  <a href="/static/samples/mc-02.txt" target="_blank" rel="noopener">text</a>,
+                  <a href="/static/samples/mc-02.png" target="_blank" rel="noopener">image</a>
+                </li>
+                <li>MC 3:
+                  <a href="/static/samples/mc-03.txt" target="_blank" rel="noopener">text</a>,
+                  <a href="/static/samples/mc-03.png" target="_blank" rel="noopener">image</a>
+                </li>
+                <li>MC 4:
+                  <a href="/static/samples/mc-04.txt" target="_blank" rel="noopener">text</a>,
+                  <a href="/static/samples/mc-04.png" target="_blank" rel="noopener">image</a>
+                </li>
+                <li>MC 5:
+                  <a href="/static/samples/mc-05.txt" target="_blank" rel="noopener">text</a>,
+                  <a href="/static/samples/mc-05.png" target="_blank" rel="noopener">image</a>
+                </li>
+                <li>Receipt 1:
+                  <a href="/static/samples/receipt-01.txt" target="_blank" rel="noopener">text</a>,
+                  <a href="/static/samples/receipt-01.png" target="_blank" rel="noopener">image</a>
+                </li>
+                <li>Receipt 2:
+                  <a href="/static/samples/receipt-02.txt" target="_blank" rel="noopener">text</a>,
+                  <a href="/static/samples/receipt-02.png" target="_blank" rel="noopener">image</a>
+                </li>
+                <li>Receipt 3:
+                  <a href="/static/samples/receipt-03.txt" target="_blank" rel="noopener">text</a>,
+                  <a href="/static/samples/receipt-03.png" target="_blank" rel="noopener">image</a>
+                </li>
+                <li>Receipt 4:
+                  <a href="/static/samples/receipt-04.txt" target="_blank" rel="noopener">text</a>,
+                  <a href="/static/samples/receipt-04.png" target="_blank" rel="noopener">image</a>
+                </li>
+                <li>Receipt 5:
+                  <a href="/static/samples/receipt-05.txt" target="_blank" rel="noopener">text</a>,
+                  <a href="/static/samples/receipt-05.png" target="_blank" rel="noopener">image</a>
+                </li>
+              </ul>
             </div>
           </div>
         </form>
@@ -205,11 +295,6 @@
             <section class="detail-section" aria-labelledby="sources-heading">
               <h3 id="sources-heading">Retrieved sources</h3>
               <div id="sources" class="source-list"></div>
-            </section>
-
-            <section class="detail-section" aria-labelledby="report-references-heading">
-              <h3 id="report-references-heading">Report references</h3>
-              <ul id="report-references" class="compact-list"></ul>
             </section>
 
             <details id="execution-details" class="execution-details" open>

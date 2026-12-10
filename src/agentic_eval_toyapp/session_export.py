@@ -25,6 +25,7 @@ class ExportedFile:
     extracted_text_length: int
     page_count: int | None = None
     pages: tuple[dict[str, object], ...] = ()
+    transcribed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,6 +53,7 @@ def _build_exported_file(report: StoredReport) -> ExportedFile:
             {"page_number": page.page_number, "text": page.text}
             for page in report.pages
         ),
+        transcribed=report.metadata.transcribed,
     )
 
 
@@ -72,6 +74,7 @@ def _portable_session_to_dict(session: PortableSession) -> dict[str, object]:
                 "extracted_text_length": f.extracted_text_length,
                 "page_count": f.page_count,
                 "pages": list(f.pages),
+                "transcribed": f.transcribed,
             }
             for f in session.files
         ],

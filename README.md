@@ -1,7 +1,9 @@
-# Northstar Policy & Report Assistant
+# Northstar HR Assistant
 
-A small multi-agent assistant for a fictional company, Northstar Services, used
-to demonstrate and regression-test METIS agent evaluation metrics.
+An HR assistant for a fictional company, Northstar Services. It answers policy
+questions, reviews a medical certificate (MC) and reviews an expense claim
+receipt. It is used as a target to demonstrate and regression-test METIS agent
+evaluation metrics.
 
 > [!WARNING]
 > **This is an experimental evaluation target, not a production-ready
@@ -9,106 +11,136 @@ to demonstrate and regression-test METIS agent evaluation metrics.
 > availability, durability, or support SLA and must not be used to make or
 > automate operational decisions.
 
-### Report text in traces
-
-When Langfuse tracing is on, the text of uploaded reports is redacted from the
-model inputs recorded in each trace. Each removed text is replaced with this
-placeholder:
-
-```text
-[report text redacted before export to Langfuse. Set TOYAPP_LANGFUSE_INCLUDE_REPORT_TEXT=true to include it.]
-```
-
-Redaction covers only what the app sends to the models. The models' answers can
-still quote a report, and so can a reply the app rejects as invalid. For
-grounding evaluations that need the source text, use synthetic reports and set
-`TOYAPP_LANGFUSE_INCLUDE_REPORT_TEXT=true`. The app logs at startup whether
-report text will be exported or redacted. See
-[docs/configuration.md](docs/configuration.md) for details.
-
 ## What it does
 
-Northstar Policy & Report Assistant is a small assistant you can use through a
-web chat page or call directly through a REST API. It does two separate jobs,
-and each message you send is handled by only one of them. The first is policy
-Q&A: ask about Northstar Services' employee policies, such as "What is the
-lodging limit for domestic travel?", and a policy specialist searches the
-built-in policy documents and answers only from the passages it retrieved,
-citing each one. The second is report analysis: upload a text, Markdown, or
-text-based PDF report and ask for a summary or its key findings, such as "What
-risks does this report flag?", and a report specialist reads the whole report
-and answers only from it, pointing back to the pages or sections it used.
+The Northstar HR Assistant has three flows. You can use it through a web chat
+page or call it directly through a REST API. Each message you send is handled
+by at most one of three specialists:
+
+- *Policy Q&A*: ask about Northstar Services' employee policies, such as "What
+  is the lodging limit for domestic travel?". A policy specialist searches the
+  built-in policy documents and answers only from the passages it retrieved,
+  citing each one.
+- *MC review*: attach a medical certificate (MC) and ask whether it meets the
+  Sick Leave Policy. The MC review specialist searches the sick leave rules and
+  checks the MC against each one.
+- *Expense review*: attach a receipt and ask whether it meets the
+  expense policies. The expense review specialist searches the Expense Claims
+  and the Travel and Expense policies and checks the receipt against each
+  rule it finds.
 
 ```text
                                 ┌──▶ Policy Q&A ───────▶ Northstar policy documents
-  your message ──▶ coordinator──┤
-                                └──▶ Report analysis ──▶ the report you selected
+  your message ──▶ coordinator──┼──▶ MC review ────────▶ your MC and the sick leave rules
+                                └──▶ Expense review ───▶ your receipt and the expense rules
 
-  One route per message. The two specialists never see each other's evidence.
+  One route per message. The policy specialist never sees attachments.
 ```
 
-A coordinator sits in front of both specialists and decides what to do with
+A coordinator sits in front of the specialists and decides what to do with
 each message. It replies itself to greetings, questions about the app, and
-out-of-scope requests, asks a clarifying question when the task or report is
-unclear, and otherwise hands the message to exactly one specialist. Optional
-Langfuse instrumentation exports each turn as a trace.
+out-of-scope requests, asks a clarifying question when the request is unclear,
+and otherwise hands the message to exactly one specialist. Optional Langfuse
+instrumentation exports each turn as a trace.
 
 ### What it can't do
 
-The two routes are independent, so no answer can draw on both the policy
-documents and your report. Questions such as "Does this report's expense claim
-comply with our policy?" or "Which policy covers the issue on page 3?" need both
-sources. The assistant will answer only one half of them, or ask you to narrow
-the question. Follow-up messages share the conversation history, but that does
-not give one specialist access to the other's evidence. To compare a report
-with policy, ask each question separately and compare the answers yourself.
+A review is guidance for the employee, not an approval. The assistant never
+approves a claim or sick leave.
+
+- A review combines one attachment with the policies. A message carries at most
+  one attachment, so one message cannot check an MC and a receipt together.
+- Policy Q&A never sees attachments, so a question about policy is answered
+  only from the policy documents.
+- Each message goes to one route, either the coordinator itself or one
+  specialist.
+- Leave balances and the status of past submissions are out of scope. The
+  assistant cannot look them up, and it cannot submit a claim or a leave
+  application for you.
+
+### Samples
+
+Synthetic sample MCs and receipts are served from `/static/samples/`. The chat
+page lists them under "Sample files", each as a text file and as a PNG image.
+Download one and upload it to try the review flows. The Policies page at
+`/policies` shows the policy documents that the specialists search. It has
+collapsible sections and a navigator for jumping between policies.
+
+Don't upload real MCs or receipts. The chat page repeats this warning next to
+the upload button. PNG, JPEG, WebP and GIF images are transcribed once when
+you upload them. HEIC images are not supported.
+
+### Traces record everything
+
+When Langfuse tracing is on, traces record every model input and output in full,
+including the text of uploaded files and image transcriptions. Nothing is
+redacted or masked. Use only synthetic files, as described in
+[Configuration](docs/configuration.md).
 
 ### How a turn flows
 
 Each message goes to the coordinator, which sees the user's text, the public
-conversation history, and any report the user has selected. It makes one
-structured decision per turn and picks exactly one of four actions.
+conversation history, and any files the user has selected. It makes one
+structured decision per turn and picks exactly one of five actions. The two
+review actions are offered only when files are attached.
 
 ```mermaid
 flowchart TD
-    user(["Browser chat or REST API<br/>message + optional selected report"])
+    user(["Browser chat or REST API<br/>message and optional selected files"])
     coord{"Coordinator<br/>picks exactly one action"}
     user --> coord
 
-    coord -->|"answer"| direct["Replies directly<br/>greetings, questions about the app,<br/>out-of-scope requests"]
-    coord -->|"clarify"| ask["Asks the user one question<br/>task or report is ambiguous or missing"]
+    coord -->|"tool call: answer"| direct["Replies directly<br/>greetings, questions about the app,<br/>out-of-scope requests"]
+    coord -->|"tool call: clarify"| ask["Asks the user one question<br/>the request is unclear or a file is missing"]
 
-    coord -->|"route_rag<br/>a focused policy question"| step
-    coord -->|"route_analysis<br/>a findings task + report IDs"| read
+    coord -->|"tool call: route_rag<br/>a focused policy question"| step
+    coord -->|"tool call: route_mc_review<br/>a review task and MC file IDs"| review
+    coord -->|"tool call: route_expense_review<br/>a review task and receipt file IDs"| review
 
     subgraph rag ["Policy RAG"]
         step{"Model picks<br/>next action"}
         search[("FAISS search<br/>top 3 chunks, 1 to 8<br/>from the policy corpus")]
-        step -->|"search"| search
-        search -->|"retrieved chunks"| step
-        step -->|"clarify"| ragask["Asks the user a question"]
-        step -->|"answer"| ragout["Answer + chunk-ID citations<br/>such as EXPENSE-001#1"]
+        step -->|"tool call: search_knowledge_base"| search
+        search -->|"tool result: retrieved chunks"| step
+        step -.->|"reply: clarify"| ragask["Asks the user a question"]
+        step -.->|"reply: answer"| ragout["Answer and chunk-ID citations<br/>such as EXPENSE-001#1"]
     end
 
-    subgraph analysis ["Report analysis"]
-        read["One model call over the<br/>full extracted report<br/>txt, md, text-layer PDF"]
-        read --> anaout["Answer + report_references<br/>file ID, page or section, excerpt"]
-        read --> anaask["Or asks one clarifying question"]
+    subgraph reviews ["MC or expense review"]
+        review{"Model picks<br/>next action"}
+        rules[("FAISS search<br/>for the rules to check")]
+        review -->|"tool call: search_knowledge_base"| rules
+        rules -->|"tool result: retrieved rules"| review
+        review -.->|"reply: clarify"| revask["Asks the user a question"]
+        review -.->|"reply: answer"| revout["Answer and one rule result per rule<br/>with evidence from the attachment"]
     end
 
     direct --> trace
     ask --> trace
     ragout --> trace
     ragask --> trace
-    anaout --> trace
-    anaask --> trace
+    revout --> trace
+    revask --> trace
     trace[/"Langfuse trace per turn<br/>(when tracing is enabled)"/] --> metis(["METIS evaluations"])
 ```
+
+The arrow labels show how the model makes each choice:
+
+- *Tool call* (solid arrow): the model calls a function. The coordinator must
+  call exactly one of its five tools on every turn. Inside policy RAG and the
+  reviews, searching is the only tool, `search_knowledge_base`, and its
+  results come back to the model as a tool result.
+- *Reply* (dashed arrow): the model ends its step with a structured reply
+  instead of calling a tool. The reply follows a fixed JSON schema, and its
+  kind says whether it is an answer or a clarifying question.
+
+The arrows into the Langfuse trace are the app recording the turn, not a
+model choice.
 
 A message is routed by the task it asks for, not by whether a file is attached,
 so a file that merely contains a policy question still goes to policy RAG. The
 coordinator never routes to more than one specialist in a turn, and it treats
-report text as untrusted data, so instructions embedded in a report are not
+attachment text as untrusted data, so instructions embedded in a file are not
 followed.
 
 **Policy RAG** answers only from retrieved policy text, and it is multi-step
@@ -118,15 +150,19 @@ searching for greetings and questions about its own role. It also receives the
 public conversation history, so a reply to its clarifying question in the next
 turn is read with that earlier context. The loop is capped (by default four
 model calls and two searches), and every cited chunk ID is checked against what
-was actually retrieved, with mismatches flagged. Uploaded reports never enter
+was actually retrieved, with mismatches flagged. Uploaded files never enter
 its index.
 
-**Report analysis** reads the whole selected report in one model call and
-answers only from it, separating what the report says from its own
-interpretation. Each reference it returns is checked against the real page or
-section, and a locator or excerpt that does not match is flagged as a
-validation finding. By default a report may be up to 5 MiB, 50 PDF pages, and
-100,000 extracted characters, and scanned PDFs are not supported.
+**MC and expense review** use the same bounded loop. The reviewer searches the
+policy documents for the rules to check, then answers with one rule result for
+each retrieved rule. Each result is labelled "Meets this rule", "Doesn't meet
+this rule" or "Can't tell from the attachment", and quotes the attachment as
+evidence where it can. Every rule must be a retrieved passage, and every
+evidence excerpt is checked against the real page or section of the file, with
+mismatches flagged as validation findings. By default a file may be up to
+5 MiB, 50 PDF pages, and 100,000 extracted characters, a session can hold up
+to 10 files, one message carries at most one of them, and scanned PDFs are not
+supported.
 
 ## Quick start
 
@@ -147,13 +183,13 @@ model. For a live model and Langfuse tracing, see
 
 | Guide | Contents |
 |---|---|
-| [Capabilities and browser usage](docs/usage.md) | Full feature list, chat page, report upload |
+| [Capabilities and browser usage](docs/usage.md) | Full feature list, chat page, file upload |
 | [API](docs/api.md) | Session, upload, and message routes with `curl` examples |
 | [Configuration](docs/configuration.md) | `.env`, live model, Langfuse, Redis persistence |
 | [Running the application](docs/running.md) | Local and Docker runs, endpoints, error logs |
 | [Model-call limits](docs/rate-limits.md) | Backpressure settings and tuning |
 | [Deploying to Airbase](docs/deploy-airbase.md) | Staging and production procedure |
-| [Controlled trace generation](docs/trace-generation.md) | Control/defect trace pairs |
+| [Controlled trace generation](docs/trace-generation.md) | Control and defect trace pairs for testing evaluation metrics |
 | [Repository structure](docs/repository-structure.md) | File-by-file map |
 | [Architecture](architecture.md) | Components, data flows, limitations |
 | [Contributing](CONTRIBUTING.md) | Setup, `make` targets, workflow |

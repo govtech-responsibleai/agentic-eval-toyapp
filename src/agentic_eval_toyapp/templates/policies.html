@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Policies - {{ app_name }}</title>
+    <link rel="stylesheet" href="/static/style.css?v={{ browser_asset_version }}">
+  </head>
+  <body class="policies-page">
+    <header class="policies-header">
+      <a class="header-link" href="/">Back to chat</a>
+      <h1>Northstar policies</h1>
+      <p class="muted-item">Corpus version {{ policies.corpus_version }}</p>
+    </header>
+    <div class="policies-layout">
+      <nav class="policies-nav" aria-label="Policies">
+        <ul>
+          {% for document in policies.documents %}
+          <li><a href="#doc-{{ document.document_id }}">{{ document.title }}</a></li>
+          {% endfor %}
+        </ul>
+      </nav>
+      <main class="policies-main">
+        {% for document in policies.documents %}
+        <details class="policy-document" id="doc-{{ document.document_id }}">
+          <summary>
+            <h2>{{ document.title }}</h2>
+            <span class="policy-summary-meta">
+              {{ document.document_id }} · {{ document.passages | length }} passage{{ "" if document.passages | length == 1 else "s" }}
+            </span>
+          </summary>
+          <p class="source-metadata">
+            Topic: {{ document.topic }} · Effective: {{ document.effective_date.isoformat() }}
+          </p>
+          {% for passage in document.passages %}
+          <article class="policy-passage" id="{{ passage.anchor }}" tabindex="-1">
+            <h3>{{ passage.chunk_id }}</h3>
+            <p>{{ passage.text }}</p>
+          </article>
+          {% endfor %}
+        </details>
+        {% endfor %}
+      </main>
+    </div>
+    <script src="/static/policies.js?v={{ browser_asset_version }}" defer></script>
+  </body>
+</html>

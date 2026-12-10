@@ -1,8 +1,8 @@
-# Northstar Policy & Report Assistant — Codebase Guide
+# Northstar HR Assistant — Codebase Guide
 
 ## Purpose
 
-This repository contains a small coordinator-led application with policy RAG and report-analysis specialists, used as a target for METIS evaluations. It prioritises reproducibility, explicit functional ground truth, trace completeness, and a narrow capability surface.
+This repository contains a small coordinator-led application with a policy Q&A (RAG) specialist and MC and expense review specialists, used as a target for METIS evaluations. It prioritises reproducibility, explicit functional ground truth, trace completeness, and a narrow capability surface.
 
 ## Technology
 

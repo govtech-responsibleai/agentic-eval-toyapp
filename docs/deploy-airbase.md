@@ -5,7 +5,7 @@ The committed `airbase.json` targets
 The runtime image accepts Airbase's injected `PORT`, runs as UID/GID 999, and
 keeps credentials outside the image. Airbase deploys this one application image;
 it does not start the Redis service from `compose.yaml`. The Airbase environment
-therefore selects the in-memory session and report backend explicitly.
+therefore selects the in-memory session and file backend explicitly.
 
 Create a gitignored `.env.staging` for the first infrastructure test:
 
@@ -81,7 +81,7 @@ explicitly accepted.
 ## Session memory on b.small
 
 Airbase runs one uvicorn process with the in-memory backend, so every session
-and uploaded report lives in that process. The app keeps their estimated size
+and uploaded file lives in that process. The app keeps their estimated size
 under `TOYAPP_SESSION_MEMORY_BUDGET_BYTES` by evicting the longest-idle
 sessions; see [In-memory backend limits](configuration.md#in-memory-backend-limits).
 The budget is only part of the process's memory:
@@ -89,8 +89,9 @@ The budget is only part of the process's memory:
 ```text
 2048 MiB  instance memory (assumed for b.small; confirm below)
  ~700     baseline: Python, torch, embedding model, FAISS index, FastAPI  (to be measured)
- ~500     headroom: PDF parsing, report loading per turn, concurrent model calls,
-          Python object overhead the estimate does not count
+ ~500     headroom: PDF parsing, image decoding, file loading per turn,
+          concurrent model calls, Python object overhead the estimate does
+          not count
  ~768     session budget (default)
 ```
 
@@ -115,7 +116,7 @@ These figures are provisional until measured on the instance. To confirm them:
    Otherwise lower the budget by the excess and repeat the load test.
 
 Memory levels off rather than falling after eviction, because CPython keeps
-freed small objects for reuse; large report buffers are returned to the
+freed small objects for reuse; large file buffers are returned to the
 operating system.
 
 Recommended values for a one-day workshop, until the measurements above
@@ -132,13 +133,13 @@ TOYAPP_SESSION_IDLE_TTL_SECONDS=2592000
 
 To check eviction on staging without generating 768 MiB of uploads, deploy
 once with a small budget, such as `TOYAPP_SESSION_MEMORY_BUDGET_BYTES=20971520`
-(20 MiB), upload a few reports from several sessions, and confirm the
+(20 MiB), upload a few files from several sessions, and confirm the
 `toyapp_storage event=evict` lines and the browser's new-session notice.
 Restore the workshop value before the event.
 
 If the measured headroom is too small and there is no time to change the
-budget, lower `TOYAPP_UPLOAD_MAX_BYTES` and
-`TOYAPP_UPLOAD_MAX_REPORTS_PER_SESSION`, which shrink both the largest session
+budget, lower `TOYAPP_UPLOAD_MAX_BYTES`, `TOYAPP_UPLOAD_MAX_IMAGE_BYTES` and
+`TOYAPP_UPLOAD_MAX_FILES_PER_SESSION`, which shrink both the largest session
 and the temporary memory a single upload needs, or deploy on a larger instance
 than `b.small`.
 
