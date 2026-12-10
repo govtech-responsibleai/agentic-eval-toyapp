@@ -23,6 +23,36 @@
         </p>
         <details class="intro-details">
           <summary>How it works</summary>
+          <figure class="flow-diagram" aria-label="How a message is handled">
+            <div class="flow-node flow-start">
+              <strong>Your message</strong>
+              <span>with up to one selected file</span>
+            </div>
+            <div class="flow-arrow" aria-hidden="true"></div>
+            <div class="flow-node flow-coordinator">
+              <strong>Coordinator</strong>
+              <span>replies itself, asks you a question, or picks one route</span>
+            </div>
+            <div class="flow-stem" aria-hidden="true"></div>
+            <ul class="flow-routes">
+              <li class="flow-node flow-route">
+                <strong>Policy Q&amp;A</strong>
+                <span>searches the policy documents, never your files</span>
+              </li>
+              <li class="flow-node flow-route">
+                <strong>MC review</strong>
+                <span>your MC and the sick leave rules</span>
+              </li>
+              <li class="flow-node flow-route">
+                <strong>Expense review</strong>
+                <span>your receipt and the expense rules</span>
+              </li>
+            </ul>
+            <figcaption>
+              One route per message. Each reply shows which assistant answered
+              and the evidence it used.
+            </figcaption>
+          </figure>
           <ul class="route-cards" aria-label="What you can ask">
             <li class="route-card">
               <h2>Ask about Northstar policy</h2>

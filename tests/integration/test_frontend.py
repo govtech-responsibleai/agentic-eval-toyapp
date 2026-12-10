@@ -605,3 +605,19 @@ def test_drop_hint_follows_the_upload_controls() -> None:
 
     assert 'id="drop-hint"' in html
     assert "dropHint.hidden = uploadUnavailable;" in script
+
+
+def test_how_it_works_shows_a_flow_diagram_of_the_three_routes() -> None:
+    """The diagram names the coordinator and the three routes, without inline styles."""
+    html: str = _build_client().get("/").text
+
+    intro = html.split('<details class="intro-details">', 1)[1].split("</details>", 1)[
+        0
+    ]
+    diagram = intro.split('<figure class="flow-diagram"', 1)[1].split("</figure>", 1)[0]
+    assert "Coordinator" in diagram
+    routes = diagram.split('<ul class="flow-routes">', 1)[1].split("</ul>", 1)[0]
+    assert routes.count('<li class="flow-node flow-route">') == 3
+    for name in ("Policy Q&amp;A", "MC review", "Expense review"):
+        assert name in routes
+    assert "style=" not in diagram
