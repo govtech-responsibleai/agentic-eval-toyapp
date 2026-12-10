@@ -86,33 +86,33 @@ review actions are offered only when files are attached.
 
 ```mermaid
 flowchart TD
-    user(["Browser chat or REST API<br/>message + optional selected files"])
+    user(["Browser chat or REST API<br/>message and optional selected files"])
     coord{"Coordinator<br/>picks exactly one action"}
     user --> coord
 
-    coord -->|"answer"| direct["Replies directly<br/>greetings, questions about the app,<br/>out-of-scope requests"]
-    coord -->|"clarify"| ask["Asks the user one question<br/>the request is unclear or a file is missing"]
+    coord -->|"tool call: answer"| direct["Replies directly<br/>greetings, questions about the app,<br/>out-of-scope requests"]
+    coord -->|"tool call: clarify"| ask["Asks the user one question<br/>the request is unclear or a file is missing"]
 
-    coord -->|"route_rag<br/>a focused policy question"| step
-    coord -->|"route_mc_review<br/>a review task and MC file IDs"| review
-    coord -->|"route_expense_review<br/>a review task + receipt file IDs"| review
+    coord -->|"tool call: route_rag<br/>a focused policy question"| step
+    coord -->|"tool call: route_mc_review<br/>a review task and MC file IDs"| review
+    coord -->|"tool call: route_expense_review<br/>a review task and receipt file IDs"| review
 
     subgraph rag ["Policy RAG"]
         step{"Model picks<br/>next action"}
         search[("FAISS search<br/>top 3 chunks, 1 to 8<br/>from the policy corpus")]
-        step -->|"search"| search
-        search -->|"retrieved chunks"| step
-        step -->|"clarify"| ragask["Asks the user a question"]
-        step -->|"answer"| ragout["Answer + chunk-ID citations<br/>such as EXPENSE-001#1"]
+        step -->|"tool call: search_knowledge_base"| search
+        search -->|"tool result: retrieved chunks"| step
+        step -.->|"reply: clarify"| ragask["Asks the user a question"]
+        step -.->|"reply: answer"| ragout["Answer and chunk-ID citations<br/>such as EXPENSE-001#1"]
     end
 
     subgraph reviews ["MC or expense review"]
         review{"Model picks<br/>next action"}
         rules[("FAISS search<br/>for the rules to check")]
-        review -->|"search"| rules
-        rules -->|"retrieved rules"| review
-        review -->|"clarify"| revask["Asks the user a question"]
-        review -->|"answer"| revout["Answer and one rule result per rule<br/>with evidence from the attachment"]
+        review -->|"tool call: search_knowledge_base"| rules
+        rules -->|"tool result: retrieved rules"| review
+        review -.->|"reply: clarify"| revask["Asks the user a question"]
+        review -.->|"reply: answer"| revout["Answer and one rule result per rule<br/>with evidence from the attachment"]
     end
 
     direct --> trace
@@ -123,6 +123,19 @@ flowchart TD
     revask --> trace
     trace[/"Langfuse trace per turn<br/>(when tracing is enabled)"/] --> metis(["METIS evaluations"])
 ```
+
+The arrow labels show how the model makes each choice:
+
+- *Tool call* (solid arrow): the model calls a function. The coordinator must
+  call exactly one of its five tools on every turn. Inside policy RAG and the
+  reviews, searching is the only tool, `search_knowledge_base`, and its
+  results come back to the model as a tool result.
+- *Reply* (dashed arrow): the model ends its step with a structured reply
+  instead of calling a tool. The reply follows a fixed JSON schema, and its
+  kind says whether it is an answer or a clarifying question.
+
+The arrows into the Langfuse trace are the app recording the turn, not a
+model choice.
 
 A message is routed by the task it asks for, not by whether a file is attached,
 so a file that merely contains a policy question still goes to policy RAG. The
