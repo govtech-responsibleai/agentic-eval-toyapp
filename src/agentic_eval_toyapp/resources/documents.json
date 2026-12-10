@@ -33,46 +33,39 @@
       "chunk_id": "EXPENSE-001#1",
       "document_id": "EXPENSE-001",
       "title": "Expense Claims Policy",
-      "text": "Expense claims must be submitted within 30 calendar days of the purchase date shown on the receipt.",
+      "text": "All amounts in Northstar expense policies are in Singapore dollars (S$). A receipt is required for each individual expense of more than S$25. Receipts provide proof of purchase for expenses such as taxi fares.",
       "metadata": {"topic": "expenses", "effective_date": "2026-12-01"}
     },
     {
       "chunk_id": "EXPENSE-001#2",
       "document_id": "EXPENSE-001",
       "title": "Expense Claims Policy",
-      "text": "All amounts in Northstar expense policies are in Singapore dollars (S$). A receipt is required for each individual expense of more than S$25. Receipts provide proof of purchase for expenses such as taxi fares.",
+      "text": "A receipt must show the merchant's name, the purchase date, each item with its amount, and the total paid.",
       "metadata": {"topic": "expenses", "effective_date": "2026-12-01"}
     },
     {
       "chunk_id": "EXPENSE-001#3",
       "document_id": "EXPENSE-001",
       "title": "Expense Claims Policy",
-      "text": "A receipt must show the merchant's name, the purchase date, each item with its amount, and the total paid.",
+      "text": "These items can never be claimed, even with a receipt: alcoholic drinks, personal items such as clothing and toiletries, personal entertainment, and traffic or parking fines.",
       "metadata": {"topic": "expenses", "effective_date": "2026-12-01"}
     },
     {
       "chunk_id": "EXPENSE-001#4",
       "document_id": "EXPENSE-001",
       "title": "Expense Claims Policy",
-      "text": "These items can never be claimed, even with a receipt: alcoholic drinks, personal items such as clothing and toiletries, personal entertainment, and traffic or parking fines.",
+      "text": "A receipt in a currency other than Singapore dollars must come with the amount actually charged in Singapore dollars, such as a card statement line. Without it, the expense cannot be claimed until the Singapore dollar amount is provided.",
       "metadata": {"topic": "expenses", "effective_date": "2026-12-01"}
     },
     {
       "chunk_id": "EXPENSE-001#5",
       "document_id": "EXPENSE-001",
       "title": "Expense Claims Policy",
-      "text": "A receipt in a currency other than Singapore dollars must come with the amount actually charged in Singapore dollars, such as a card statement line. Without it, the expense cannot be claimed until the Singapore dollar amount is provided.",
-      "metadata": {"topic": "expenses", "effective_date": "2026-12-01"}
-    },
-    {
-      "chunk_id": "EXPENSE-001#6",
-      "document_id": "EXPENSE-001",
-      "title": "Expense Claims Policy",
       "text": "A claim whose total is more than S$500 needs the employee's manager to approve it before it is submitted.",
       "metadata": {"topic": "expenses", "effective_date": "2026-12-01"}
     },
     {
-      "chunk_id": "EXPENSE-001#7",
+      "chunk_id": "EXPENSE-001#6",
       "document_id": "EXPENSE-001",
       "title": "Expense Claims Policy",
       "text": "Approved expense claims are paid in the next monthly payroll cycle. Questions about claims may be sent to expenses@northstar.example.test.",
@@ -272,21 +265,21 @@
       "document_id": "EQUIPMENT-001",
       "title": "Remote Work Equipment Policy",
       "text": "Employees approved for regular remote work may claim a one-time equipment allowance of up to $600 in each 3-year period. Flexible-work approval must be in place before an equipment purchase is made.",
-      "metadata": {"topic": "remote-equipment", "effective_date": "2026-01-01"}
+      "metadata": {"topic": "remote-equipment", "effective_date": "2026-12-01"}
     },
     {
       "chunk_id": "EQUIPMENT-001#2",
       "document_id": "EQUIPMENT-001",
       "title": "Remote Work Equipment Policy",
       "text": "The remote-work equipment allowance covers items such as an ergonomic chair, monitor, keyboard, or laptop stand. It does not cover home internet charges, mobile-phone plans, coworking memberships, or meals.",
-      "metadata": {"topic": "remote-equipment", "effective_date": "2026-01-01"}
+      "metadata": {"topic": "remote-equipment", "effective_date": "2026-12-01"}
     },
     {
       "chunk_id": "EQUIPMENT-001#3",
       "document_id": "EQUIPMENT-001",
       "title": "Remote Work Equipment Policy",
-      "text": "Individual equipment items costing more than $250 require manager approval before purchase. Reimbursement claims must include a receipt and be submitted within 30 calendar days under the Expense Claims Policy.",
-      "metadata": {"topic": "remote-equipment", "effective_date": "2026-01-01"}
+      "text": "Individual equipment items costing more than $250 require manager approval before purchase. Reimbursement claims must include a receipt and follow the Expense Claims Policy.",
+      "metadata": {"topic": "remote-equipment", "effective_date": "2026-12-01"}
     },
     {
       "chunk_id": "AI-001#1",

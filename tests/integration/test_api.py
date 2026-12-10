@@ -21,7 +21,6 @@ from tests.support.images import ImageFormat, make_image
 
 from agentic_eval_toyapp.agent import RagAgent, RagSpecialistAdapter
 from agentic_eval_toyapp.app import AgentInitialisationError, create_app
-from agentic_eval_toyapp.clock import FixedClock
 from agentic_eval_toyapp.config import AgentMode, AppSettings, GenerationProviderKind
 from agentic_eval_toyapp.coordinator import (
     CoordinatorAgent,
@@ -167,7 +166,6 @@ def _build_review_agent(
         profile=profile,
         provider=DeterministicReviewGenerationProvider(profile),
         retriever=retriever,
-        clock=FixedClock(date(2026, 12, 10)),
         system_prompt=load_review_prompt(profile),
     )
 

@@ -24,7 +24,6 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
 
 import agentic_eval_toyapp.app as app_module
 from agentic_eval_toyapp.agent import RagAgent, RagSpecialistAdapter
-from agentic_eval_toyapp.clock import FixedClock
 from agentic_eval_toyapp.config import AppSettings
 from agentic_eval_toyapp.coordinator import (
     CoordinatorAgent,
@@ -191,7 +190,6 @@ def _harness(
             client=client,
         ),
         retriever=AsyncRetriever(_Retriever(), CapacityLimiter(1)),
-        clock=FixedClock(date(2026, 3, 10)),
         system_prompt="Review MCs.",
     )
     agent = CoordinatorAgent(

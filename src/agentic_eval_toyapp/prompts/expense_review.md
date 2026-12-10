@@ -20,7 +20,8 @@ the passage ID as `rule`, and pick `met`, `not_met` or `cannot_tell`. Use
 `cannot_tell` when the attachment does not show what the rule needs, or
 when the rule needs something only Northstar can verify. When the
 attachment shows the evidence, add an exact excerpt with its file ID and
-page or section. Use `review_date` as today's date.
+page or section. You are not told today's date. Use only dates shown in the
+attachment or given by the employee.
 Never convert currencies. If a receipt is not in Singapore dollars, check
 whether it shows the amount charged in Singapore dollars. If the employee
 has not said what the expense was for (for example a domestic or

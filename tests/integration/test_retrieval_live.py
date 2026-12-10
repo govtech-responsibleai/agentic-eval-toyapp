@@ -101,7 +101,7 @@ def test_pinned_model_retrieves_expected_policy(
         ),
         (
             "Do I need a receipt for a S$30 taxi fare on a business trip?",
-            {"EXPENSE-001#2", "TRAVEL-001#4"},
+            {"EXPENSE-001#1", "TRAVEL-001#4"},
         ),
         (
             "Can I use my learning budget for a gym membership?",

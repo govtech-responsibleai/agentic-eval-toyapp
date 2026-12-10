@@ -15,7 +15,6 @@ from uuid import UUID
 from pydantic import ConfigDict, ValidationError, model_validator
 
 from agentic_eval_toyapp.citation_validation import citation_findings
-from agentic_eval_toyapp.clock import Clock
 from agentic_eval_toyapp.diagnostics import (
     CompletionDiagnostics,
     log_failure,
@@ -371,8 +370,6 @@ class OpenAIReviewGenerationProvider:
             context["action_feedback"] = request.action_feedback
         context.update(
             {
-                "review_date": request.review_date.isoformat(),
-                "today_note": "Use review_date as today's date in Singapore.",
                 "conversation_history": [
                     message.model_dump(mode="json") for message in request.history
                 ],
@@ -618,7 +615,6 @@ class ReviewAgent:
         profile: ReviewProfile,
         provider: ReviewGenerationProvider,
         retriever: AsyncSearcher,
-        clock: Clock,
         system_prompt: str,
         max_model_calls: int = 4,
         max_searches: int = 2,
@@ -635,7 +631,6 @@ class ReviewAgent:
         self._profile = profile
         self._provider = provider
         self._retriever = retriever
-        self._clock = clock
         self._system_prompt = system_prompt.strip()
         self._max_model_calls = max_model_calls
         self._max_searches = max_searches
@@ -688,7 +683,6 @@ class ReviewAgent:
                 ),
             )
         )
-        review_date = self._clock.today()
 
         model_calls = 0
         searches = 0
@@ -729,7 +723,6 @@ class ReviewAgent:
             model_request = ReviewModelRequest(
                 system_prompt=self._system_prompt,
                 task=request.task,
-                review_date=review_date,
                 history=request.history,
                 blocks=blocks,
                 retrieved_chunks=tuple(retrieved_by_id.values()),

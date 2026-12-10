@@ -7,8 +7,6 @@ from pathlib import Path
 from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from agentic_eval_toyapp.clock import SystemClock
-
 
 class LogLevel(StrEnum):
     """Supported application log levels."""
@@ -82,7 +80,6 @@ class AppSettings(BaseSettings):
     review_max_searches: int = Field(default=2, ge=1, le=3)
     review_max_model_calls: int = Field(default=4, ge=2, le=5)
     review_max_output_tokens: int = Field(default=4_096, ge=256, le=16_384)
-    review_timezone: str = "Asia/Singapore"
     generation_provider: GenerationProviderKind = GenerationProviderKind.OPENAI
     generation_model: str = "gpt-5.6-luna"
     generation_model_revision: str = "provider-managed"
@@ -169,14 +166,6 @@ class AppSettings(BaseSettings):
         stripped = value.strip()
         if not stripped:
             raise ValueError("must not be blank")
-        return stripped
-
-    @field_validator("review_timezone")
-    @classmethod
-    def validate_review_timezone(cls, value: str) -> str:
-        """Fail at startup, rather than on the first review, for an unknown zone."""
-        stripped = value.strip()
-        SystemClock(stripped)
         return stripped
 
     @field_validator("openai_base_url", "langfuse_base_url")

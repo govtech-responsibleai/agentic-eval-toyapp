@@ -17,7 +17,6 @@ import agentic_eval_toyapp.multi_agent_tracing as tracing_module
 import agentic_eval_toyapp.tracing as base_tracing_module
 from agentic_eval_toyapp.agent import RagAgent, RagSpecialistAdapter
 from agentic_eval_toyapp.app import create_app
-from agentic_eval_toyapp.clock import FixedClock
 from agentic_eval_toyapp.config import AppSettings, GenerationProviderKind
 from agentic_eval_toyapp.coordinator import (
     CoordinatorAgent,
@@ -383,7 +382,6 @@ async def test_mc_review_route_nests_the_review_under_one_delegation() -> None:
             )
         ),
         retriever=AsyncRetriever(_Retriever(), CapacityLimiter(1)),
-        clock=FixedClock(date(2026, 3, 10)),
         system_prompt="Review.",
     )
     agent = CoordinatorAgent(
@@ -528,7 +526,6 @@ async def test_delegate_review_records_full_attachment_text() -> None:
             )
         ),
         retriever=AsyncRetriever(_Retriever(), CapacityLimiter(1)),
-        clock=FixedClock(date(2026, 3, 10)),
         system_prompt="Review.",
     )
 
@@ -560,8 +557,7 @@ async def test_delegate_review_records_full_attachment_text() -> None:
     assert delegate_input["attachments"][0]["filename"] == "mc.md"
     assert _updated(delegate, "output") == [result.message]
     for observation in client.observations[3], client.observations[5]:
-        span_input = _span_input(observation)
-        assert span_input["review_date"] == "2026-03-10"
+        assert "review_date" not in _span_input(observation)
     validation = client.observations[6]
     validation_input = cast(dict[str, Any], validation.input)
     assert validation_input["rule_results"] == [

@@ -31,7 +31,7 @@ def test_policy_api_returns_v3_corpus() -> None:
     assert response.status_code == 200
     body = PolicyCorpusResponse.model_validate(response.json())
     assert body.corpus_version == "northstar-policies-v3"
-    assert sum(len(document.passages) for document in body.documents) == 50
+    assert sum(len(document.passages) for document in body.documents) == 49
 
 
 def test_policies_page_lists_every_passage_with_anchor() -> None:

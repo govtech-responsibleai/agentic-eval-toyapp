@@ -11,7 +11,6 @@ from agentic_eval_toyapp.app import (
     _build_review_agent,  # pyright: ignore[reportPrivateUsage]
 )
 from agentic_eval_toyapp.backpressure import RateLimitedCompletionClient
-from agentic_eval_toyapp.clock import SystemClock
 from agentic_eval_toyapp.config import AppSettings, GenerationProviderKind
 from agentic_eval_toyapp.coordinator import (
     build_openai_coordinator_provider,
@@ -129,7 +128,6 @@ async def test_live_mc_review_returns_rule_results() -> None:
         settings,
         MC_REVIEW_PROFILE,
         retriever=AsyncRetriever(_build_policy_retriever(settings), CapacityLimiter(1)),
-        clock=SystemClock(settings.review_timezone),
         completion_client=client,
     )
     text = _MC_FIXTURE.read_text(encoding="utf-8")

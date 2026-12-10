@@ -32,7 +32,6 @@ _SETTING_ENV_VARS = (
     "TOYAPP_REVIEW_MAX_SEARCHES",
     "TOYAPP_REVIEW_MAX_MODEL_CALLS",
     "TOYAPP_REVIEW_MAX_OUTPUT_TOKENS",
-    "TOYAPP_REVIEW_TIMEZONE",
     "TOYAPP_GENERATION_PROVIDER",
     "TOYAPP_GENERATION_MODEL",
     "TOYAPP_GENERATION_MODEL_REVISION",
@@ -393,7 +392,6 @@ def test_review_settings_default_to_the_documented_values() -> None:
     assert settings.review_max_searches == 2
     assert settings.review_max_model_calls == 4
     assert settings.review_max_output_tokens == 4_096
-    assert settings.review_timezone == "Asia/Singapore"
 
 
 def test_review_settings_read_the_environment(
@@ -402,20 +400,12 @@ def test_review_settings_read_the_environment(
     monkeypatch.setenv("TOYAPP_REVIEW_MAX_SEARCHES", "3")
     monkeypatch.setenv("TOYAPP_REVIEW_MAX_MODEL_CALLS", "5")
     monkeypatch.setenv("TOYAPP_REVIEW_MAX_OUTPUT_TOKENS", "8192")
-    monkeypatch.setenv("TOYAPP_REVIEW_TIMEZONE", " UTC ")
 
     settings = AppSettings()
 
     assert settings.review_max_searches == 3
     assert settings.review_max_model_calls == 5
     assert settings.review_max_output_tokens == 8_192
-    assert settings.review_timezone == "UTC"
-
-
-@pytest.mark.parametrize("timezone", ["Mars/Olympus_Mons", "   ", "Asia"])
-def test_review_timezone_rejects_unknown_zones(timezone: str) -> None:
-    with pytest.raises(ValidationError, match="timezone"):
-        AppSettings.model_validate({"review_timezone": timezone})
 
 
 def test_backpressure_settings_default_to_the_documented_values() -> None:

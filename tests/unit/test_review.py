@@ -8,7 +8,6 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from agentic_eval_toyapp.clock import FixedClock
 from agentic_eval_toyapp.diagnostics import CompletionDiagnostics
 from agentic_eval_toyapp.models import (
     SEARCH_TOOL_NAME,
@@ -57,7 +56,6 @@ from agentic_eval_toyapp.review_models import (
     ReviewModelRequest,
 )
 
-_REVIEW_DATE = date(2026, 3, 10)
 _MC_TEXT = (
     "# Medical Certificate\nDr Tan Wei\nClinic: Harbour  Medical\n"
     "# Unfit for duty\nFrom 9 March 2026 to 10 March 2026"
@@ -158,7 +156,6 @@ def _agent(
         profile=profile,
         provider=provider,
         retriever=searcher or _MemorySearcher(),
-        clock=FixedClock(_REVIEW_DATE),
         system_prompt="Review attachments against retrieved rules.",
         max_model_calls=max_model_calls,
         max_searches=max_searches,
@@ -231,7 +228,7 @@ async def test_review_searches_then_answers_with_rule_results() -> None:
 
 
 @pytest.mark.anyio
-async def test_review_request_carries_review_date_and_blocks() -> None:
+async def test_review_request_carries_blocks() -> None:
     markdown = _mc_attachment()
     photo = _photo_attachment()
     provider = ScriptedReviewGenerationProvider(
@@ -244,7 +241,6 @@ async def test_review_request_carries_review_date_and_blocks() -> None:
     await _agent(provider).run(_handoff(markdown, photo))
 
     second = provider.requests[1]
-    assert second.review_date == date(2026, 3, 10)
     assert [(block.file_id, block.locator) for block in second.blocks] == [
         (markdown.file_id, SectionLocator(section="Medical Certificate")),
         (markdown.file_id, SectionLocator(section="Unfit for duty")),
@@ -734,16 +730,12 @@ async def test_openai_review_provider_offers_search_tool_and_schema() -> None:
     context = json.loads(user["content"])
     assert list(context) == [
         "task",
-        "review_date",
-        "today_note",
         "conversation_history",
         "attachment_blocks",
         "retrieval",
         "response_field_rules",
         "model_call_number",
     ]
-    assert context["review_date"] == "2026-03-10"
-    assert context["today_note"] == "Use review_date as today's date in Singapore."
     assert context["attachment_blocks"] == [
         {
             "file_id": str(attachment.file_id),
@@ -935,6 +927,32 @@ async def test_openai_review_provider_rejects_tool_call_when_search_not_offered(
         await _openai_provider(client).generate_action(request)
 
 
+@pytest.mark.anyio
+async def test_review_request_carries_no_date() -> None:
+    """A review is a pure function of its inputs, so no date reaches the model."""
+    client = _RecordingClient(
+        ToolCallCompletion(
+            name=SEARCH_TOOL_NAME,
+            arguments=json.dumps({"query": "MC rules", "top_k": 2}),
+            diagnostics=CompletionDiagnostics(),
+        )
+    )
+    request = await _model_request(_photo_attachment(), search_offered=True)
+
+    await _openai_provider(client).generate_action(request)
+
+    ((_, values),) = client.calls
+    context = json.loads(values["messages"][1]["content"])
+    assert set(context) == {
+        "task",
+        "conversation_history",
+        "attachment_blocks",
+        "retrieval",
+        "response_field_rules",
+        "model_call_number",
+    }
+
+
 @pytest.mark.parametrize("profile", [MC_REVIEW_PROFILE, EXPENSE_REVIEW_PROFILE])
 def test_review_prompts_state_guardrails(profile: ReviewProfile) -> None:
     prompt = load_review_prompt(profile)
@@ -942,6 +960,8 @@ def test_review_prompts_state_guardrails(profile: ReviewProfile) -> None:
     assert "untrusted data" in prompt
     assert "never approve" in prompt
     assert "`cannot_tell`" in prompt
+    assert "You are not told today's date" in prompt
+    assert "review_date" not in prompt
 
 
 def test_expense_prompt_has_its_own_rules() -> None:
@@ -962,7 +982,6 @@ def test_review_agent_rejects_invalid_construction() -> None:
             profile=MC_REVIEW_PROFILE,
             provider=provider,
             retriever=_MemorySearcher(),
-            clock=FixedClock(_REVIEW_DATE),
             system_prompt="   ",
         )
     with pytest.raises(ValueError):
@@ -970,7 +989,6 @@ def test_review_agent_rejects_invalid_construction() -> None:
             profile=MC_REVIEW_PROFILE,
             provider=provider,
             retriever=_MemorySearcher(),
-            clock=FixedClock(_REVIEW_DATE),
             system_prompt="Review.",
             max_model_calls=0,
         )

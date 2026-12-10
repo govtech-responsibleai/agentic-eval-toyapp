@@ -62,7 +62,6 @@ agentic-eval-toyapp/
 │       ├── __init__.py                       # Package version
 │       ├── agent.py                          # Bounded RAG loop and coordinator specialist adapter
 │       ├── app.py                            # FastAPI factory, dependency wiring, and routes
-│       ├── clock.py                          # Today's date for reviews in the configured timezone
 │       ├── config.py                         # Validated environment-backed settings
 │       ├── coordinator.py                    # Bounded coordinator decisions and specialist dispatch
 │       ├── diagnostics.py                    # Classified operational logs and per-turn correlation

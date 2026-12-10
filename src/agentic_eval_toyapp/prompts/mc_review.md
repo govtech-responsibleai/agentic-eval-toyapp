@@ -20,10 +20,12 @@ the passage ID as `rule`, and pick `met`, `not_met` or `cannot_tell`. Use
 `cannot_tell` when the attachment does not show what the rule needs, or
 when the rule needs something only Northstar can verify. When the
 attachment shows the evidence, add an exact excerpt with its file ID and
-page or section. Use `review_date` as today's date. Count working days only
-with the public holiday list in the policy, never with your own sense of
-the calendar. If the employee has not said which days they were absent and
-a rule depends on it, ask one clarifying question.
+page or section. You are not told today's date. Use only dates shown in the
+attachment or given by the employee. Count working days only with the public
+holiday list in the policy, never with your own sense of the calendar. If the
+employee has not said which days they were absent, or has given only relative
+dates such as "last week", and a rule depends on it, ask one clarifying
+question.
 
 Write the Markdown for the employee. Say which rules the MC meets, which it
 does not meet and why, and what can't be told from it. Cite each policy

@@ -137,7 +137,6 @@ rule. Each review turn is bounded by these settings:
 | `TOYAPP_REVIEW_MAX_SEARCHES` | `2` | 1 to 3 | Knowledge-base searches allowed in one review turn |
 | `TOYAPP_REVIEW_MAX_MODEL_CALLS` | `4` | 2 to 5 | Model calls allowed in one review turn; the turn fails with `model_call_limit` when they run out |
 | `TOYAPP_REVIEW_MAX_OUTPUT_TOKENS` | `4096` | 256 to 16384 | Output allowance for each review model call |
-| `TOYAPP_REVIEW_TIMEZONE` | `Asia/Singapore` | Any IANA timezone name | Sets the date a review treats as today; an unknown name stops the app at startup |
 
 ## Session and report persistence
 

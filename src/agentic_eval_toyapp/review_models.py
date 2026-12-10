@@ -1,6 +1,5 @@
 """Typed requests and actions for the MC and expense review specialists."""
 
-from datetime import date
 from enum import StrEnum
 from typing import Annotated, Literal, Self
 
@@ -57,7 +56,6 @@ class ReviewModelRequest(ApiModel):
 
     system_prompt: NonEmptyString
     task: NonEmptyString
-    review_date: date
     history: tuple[ConversationMessage, ...] = ()
     blocks: tuple[SourceBlock, ...] = Field(min_length=1)
     retrieved_chunks: tuple[RetrievedChunk, ...] = ()

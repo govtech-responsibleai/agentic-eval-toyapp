@@ -64,7 +64,7 @@ def test_default_corpus_is_valid_versioned_and_synthetic() -> None:
     corpus = load_corpus()
 
     assert corpus.version == "northstar-policies-v3"
-    assert len(corpus.chunks) == 50
+    assert len(corpus.chunks) == 49
     assert {chunk.document_id for chunk in corpus.chunks} == {
         "AI-001",
         "CARE-001",
@@ -81,7 +81,7 @@ def test_default_corpus_is_valid_versioned_and_synthetic() -> None:
         "TRAVEL-001",
         "WELLBEING-001",
     }
-    assert len({chunk.chunk_id for chunk in corpus.chunks}) == 50
+    assert len({chunk.chunk_id for chunk in corpus.chunks}) == 49
     assert all(
         "@" not in chunk.text or "@northstar.example.test" in chunk.text
         for chunk in corpus.chunks
@@ -94,16 +94,22 @@ def test_expanded_corpus_preserves_existing_benchmark_facts() -> None:
 
     assert "18 days of annual leave" in chunks["LEAVE-001#1"].text
     assert "$1,200" in chunks["LEARNING-001#1"].text
-    assert "more than S$25" in chunks["EXPENSE-001#2"].text
+    assert "more than S$25" in chunks["EXPENSE-001#1"].text
     assert "first 60 calendar days" in chunks["FLEX-001#2"].text
 
 
 def test_corpus_v3_shape() -> None:
-    """Version 3 drops the procurement policies and holds 50 chunks."""
+    """Version 3 drops procurement and the 30-day rule, leaving 49 chunks."""
     corpus = load_corpus()
 
     assert corpus.version == "northstar-policies-v3"
-    assert len(corpus.chunks) == 50
+    assert len(corpus.chunks) == 49
+    expense = [c for c in corpus.chunks if c.document_id == "EXPENSE-001"]
+    assert [c.chunk_id for c in expense] == [f"EXPENSE-001#{n}" for n in range(1, 7)]
+    assert not [c for c in expense if "30 calendar days" in c.text]
+    assert {c.chunk_id for c in corpus.chunks if "30 calendar days" in c.text} == {
+        "CARE-001#2"
+    }
     assert not {
         chunk.document_id
         for chunk in corpus.chunks
@@ -119,10 +125,9 @@ def test_enriched_rules_are_single_passages() -> None:
         "SICK-001#6": "registration number",
         "SICK-001#8": "one calendar day after",
         "SICK-001#9": "14 consecutive calendar days",
-        "EXPENSE-001#1": "30 calendar days",
-        "EXPENSE-001#2": "more than S$25",
-        "EXPENSE-001#5": "Singapore dollars",
-        "EXPENSE-001#6": "more than S$500",
+        "EXPENSE-001#1": "more than S$25",
+        "EXPENSE-001#4": "Singapore dollars",
+        "EXPENSE-001#5": "more than S$500",
         "TRAVEL-001#4": "S$40 per trip",
     }
 
@@ -144,7 +149,7 @@ def test_public_holidays_are_weekdays() -> None:
 def test_default_corpus_checksum_is_stable() -> None:
     """Unexpected corpus edits must be visible to future benchmark fixtures."""
     assert corpus_sha256(load_corpus()) == (
-        "e30474381575711c8081ef54431c42fb8bf9a58def8b9aea1d26f07f85157486"
+        "d0fd365246eac8558e0d3c45fc43bf9dae2eb061dcd239b0e88760adb6baf956"
     )
 
 

@@ -315,7 +315,6 @@ class _LangfuseReviewTrace:
             name="select-review",
             input_data={
                 "task": request.task,
-                "review_date": request.review_date.isoformat(),
                 "source_count": len(request.blocks),
                 "history_message_count": len(request.history),
                 "retrieval_attempted": request.retrieval_attempted,

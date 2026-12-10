@@ -26,7 +26,6 @@ from agentic_eval_toyapp.backpressure import (
     ServerBusyError,
     TurnAdmission,
 )
-from agentic_eval_toyapp.clock import SystemClock
 from agentic_eval_toyapp.config import (
     AgentMode,
     AppSettings,
@@ -424,7 +423,6 @@ def _build_review_agent(
     profile: ReviewProfile,
     *,
     retriever: AsyncRetriever,
-    clock: SystemClock,
     completion_client: RateLimitedCompletionClient | None,
 ) -> ReviewAgent:
     """Construct one review specialist for the MC or the expense profile.
@@ -448,7 +446,6 @@ def _build_review_agent(
         profile=profile,
         provider=provider,
         retriever=retriever,
-        clock=clock,
         system_prompt=load_review_prompt(profile),
         max_model_calls=settings.review_max_model_calls,
         max_searches=settings.review_max_searches,
@@ -547,19 +544,16 @@ def _build_coordinator_agent(
     )
     rag_specialist = RagSpecialistAdapter(rag_agent)
     review_retriever = AsyncRetriever(policy_retriever, retrieval_limiter)
-    clock = SystemClock(settings.review_timezone)
     mc_review_specialist = _build_review_agent(
         settings,
         MC_REVIEW_PROFILE,
         retriever=review_retriever,
-        clock=clock,
         completion_client=completion_client,
     )
     expense_review_specialist = _build_review_agent(
         settings,
         EXPENSE_REVIEW_PROFILE,
         retriever=review_retriever,
-        clock=clock,
         completion_client=completion_client,
     )
     trace_recorder: CoordinatorTraceRecorder = NoOpCoordinatorTraceRecorder()

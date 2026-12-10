@@ -145,7 +145,7 @@ Application paths in this table are relative to
 | Session store | Isolate sessions and retain bounded complete turns | `sessions.py` | [Session flow](#session-flow) |
 | Report service | Validate, extract, hash, list, delete, and isolate uploaded reports without invoking an agent | `reports.py`, `app.py` | [Report flow](#report-flow) |
 | Coordinator | Inspect combined input, select one typed decision, and enforce one-delegation boundaries | `coordinator.py`, `orchestration_models.py`, `prompts/coordinator.md` | [Coordinator flow](#coordinator-flow) |
-| MC and expense review | Label authorized attachment content, search for the rules to check, and validate citations, rule results and evidence | `review.py`, `review_models.py`, `report_sources.py`, `clock.py`, `prompts/mc_review.md`, `prompts/expense_review.md` | [Review flow](#review-flow) |
+| MC and expense review | Label authorized attachment content, search for the rules to check, and validate citations, rule results and evidence | `review.py`, `review_models.py`, `report_sources.py`, `prompts/mc_review.md`, `prompts/expense_review.md` | [Review flow](#review-flow) |
 | RAG agent and controller | Run the bounded structured-action loop | `agent.py`, `prompts/system.md` | [Agent flow](#agent-flow) |
 | Generation providers | Convert model or fixture output into one validated action | `providers.py` | [Provider flow](#provider-flow) |
 | Semantic retrieval | Build and query the immutable FAISS index | `embeddings.py`, `retrieval.py`, `resources/documents.json` | [Retrieval flow](#retrieval-flow) |
@@ -731,8 +731,9 @@ locators. Repeated Markdown headings receive numbered names, plain text uses
 runs the same bounded loop as policy RAG. On each call the model either
 searches the policy corpus through the shared FAISS index, asks one clarifying
 question, or answers. The `TOYAPP_REVIEW_*` settings bound the searches, model
-calls and output tokens, and `clock.py` supplies today's date in the
-configured timezone. The RAG specialist and both reviewers share one index and
+calls and output tokens. The reviewers are not told today's date, so a review
+depends only on the attachment, the conversation and the retrieved rules. The
+RAG specialist and both reviewers share one index and
 one retrieval slot, and every live call goes through the one rate-limited
 completion client.
 
@@ -889,14 +890,16 @@ a reply the app rejects after a successful API call.
 
 ## 8. Semantic retrieval
 
-The knowledge base is a versioned JSON corpus of 50 independently citable
+The knowledge base is a versioned JSON corpus of 49 independently citable
 chunks from 14 synthetic Northstar policy documents. It is immutable during an
 application run. Version 3 keeps the related policies with overlapping terminology,
 exceptions, thresholds, and cross-policy dependencies, so semantic retrieval
 faces meaningful alternatives. It also splits the sick leave, expense claims,
 and travel policies so that each checkable rule sits in its own passage. Those
 three documents have an effective date of 2026-12-01, and their passage IDs
-were renumbered when the corpus version changed.
+were renumbered when the corpus version changed. The remote work equipment
+policy shares that date, because its claim rule now defers to the expense
+claims policy.
 
 Each chunk's title and text are encoded with the pinned SentenceTransformer:
 
@@ -909,7 +912,7 @@ dimension: 384
 The validated `northstar-policies-v3` corpus has this canonical checksum:
 
 ```text
-e30474381575711c8081ef54431c42fb8bf9a58def8b9aea1d26f07f85157486
+d0fd365246eac8558e0d3c45fc43bf9dae2eb061dcd239b0e88760adb6baf956
 ```
 
 The seven policies added after the original MVP cover sick leave, parental
@@ -919,7 +922,7 @@ overtime, and employee wellbeing. Reviewed overlap cases include:
 | Query intent | Expected evidence relationship |
 |---|---|
 | Restricted information in an approved AI assistant | Responsible AI and data-handling chunks both apply. |
-| Receipt for a `S$30` business taxi fare | The receipt rule (`EXPENSE-001#2`) and the taxi cap (`TRAVEL-001#4`) both apply. |
+| Receipt for a `S$30` business taxi fare | The receipt rule (`EXPENSE-001#1`) and the taxi cap (`TRAVEL-001#4`) both apply. |
 | Gym membership charged to a learning budget | Learning exclusions and the wellbeing benefit must be distinguished. |
 | Caring for an ill family member | Care leave must be distinguished from the employee's own sick leave. |
 | Internet charges under a remote-work allowance | Remote equipment eligibility applies, but internet charges are excluded. |

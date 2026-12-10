@@ -11,7 +11,6 @@ from httpx2 import Client, Response
 from starlette.testclient import TestClient
 
 from agentic_eval_toyapp.app import create_app
-from agentic_eval_toyapp.clock import FixedClock
 from agentic_eval_toyapp.config import AppSettings
 from agentic_eval_toyapp.coordinator import (
     CoordinatorAgent,
@@ -163,7 +162,6 @@ def test_review_session_exports_and_loads_back_as_a_demo(tmp_path: Path) -> None
         profile=MC_REVIEW_PROFILE,
         provider=DeterministicReviewGenerationProvider(MC_REVIEW_PROFILE),
         retriever=AsyncRetriever(_SickLeaveRetriever(), CapacityLimiter(1)),
-        clock=FixedClock(date(2026, 12, 10)),
         system_prompt=load_review_prompt(MC_REVIEW_PROFILE),
     )
     coordinator = CoordinatorAgent(

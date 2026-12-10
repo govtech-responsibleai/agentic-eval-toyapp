@@ -52,7 +52,6 @@ def _request(**overrides: Any) -> ReviewModelRequest:
     values: dict[str, Any] = {
         "system_prompt": "Review.",
         "task": "Check my MC.",
-        "review_date": date(2026, 3, 10),
         "blocks": (_block(),),
         "model_call_number": 1,
         "remaining_searches": 2,
@@ -146,7 +145,6 @@ def test_review_model_request_accepts_consistent_state() -> None:
         remaining_searches=0,
     )
 
-    assert request.review_date == date(2026, 3, 10)
     assert request.default_top_k == 3
 
 
