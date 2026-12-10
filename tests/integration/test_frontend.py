@@ -133,9 +133,10 @@ def test_compact_file_panel_and_composer_upload_controls() -> None:
     assert "Select files and send a message to have them checked." in file_panel
     assert "Deselect a file to exclude it from your messages." in file_panel
     assert "You can select one file for one message." in file_panel
+    assert "To choose a different file, deselect the selected one first." in file_panel
     tooltip_section = file_panel.split('id="file-help-tooltip"', 1)[1]
     help_tooltip = tooltip_section.split("</div>", 1)[0]
-    assert help_tooltip.count("<li>") == 3
+    assert help_tooltip.count("<li>") == 4
     assert "<br>" not in help_tooltip
     assert 'id="uploaded-files"' in file_panel
     assert 'id="report-upload"' not in file_panel
@@ -512,12 +513,14 @@ def test_body_exposes_max_files_per_message() -> None:
     assert 'data-max-files-per-message="1"' in body
 
 
-def test_selecting_a_file_replaces_the_selection() -> None:
+def test_other_files_are_locked_once_the_limit_is_reached() -> None:
+    """Other files can't be selected until the selected one is deselected."""
     script = _build_client().get("/static/app.js").text
 
-    assert "selectedFileIds.size >= maxFilesPerMessage" not in script
+    assert "!isSelected && selectedFileIds.size >= maxFilesPerMessage" in script
+    assert "select.disabled = true;" in script
+    assert "Deselect the selected file first." in script
     assert "You can select up to" not in script
-    assert "selectedFileIds.clear()" in script
 
 
 def test_app_js_has_no_analysis_names() -> None:

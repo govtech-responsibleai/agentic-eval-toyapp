@@ -236,6 +236,9 @@ function renderFiles() {
   for (const file of sessionFiles) {
     const item = document.createElement("li");
     const isSelected = selectedFileIds.has(file.file_id);
+    // Once the per-message limit is reached, other files can't be selected
+    // until one is deselected, so the limit is visible rather than silent.
+    const isLocked = !isSelected && selectedFileIds.size >= maxFilesPerMessage;
     item.className = `uploaded-file${isSelected ? " is-selected" : ""}`;
     const description = document.createElement("div");
     description.className = "uploaded-file-description";
@@ -254,14 +257,14 @@ function renderFiles() {
     select.type = "button";
     select.setAttribute("aria-label", `${select.textContent} ${file.filename} for messages`);
     select.setAttribute("aria-pressed", String(isSelected));
+    if (isLocked) {
+      select.disabled = true;
+      select.title = "Deselect the selected file first.";
+    }
     select.addEventListener("click", () => {
       if (selectedFileIds.has(file.file_id)) {
         selectedFileIds.delete(file.file_id);
-      } else {
-        // Selecting another file replaces the current choice when the limit is one.
-        if (maxFilesPerMessage === 1) {
-          selectedFileIds.clear();
-        }
+      } else if (selectedFileIds.size < maxFilesPerMessage) {
         selectedFileIds.add(file.file_id);
       }
       setUploadStatus("");

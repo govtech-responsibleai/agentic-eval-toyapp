@@ -75,7 +75,7 @@ pages and 100,000 extracted characters, and a session can hold up to 10 reports
 at once; delete one to upload another. These values are configurable in
 `.env` (see [Configuration](configuration.md#report-uploads)). Only one file
 can be selected for a message, and the page uses the same limit as the API.
-Selecting another file replaces the current selection.
+To choose a different file, deselect the selected one first.
 
 ### Sample files
 
