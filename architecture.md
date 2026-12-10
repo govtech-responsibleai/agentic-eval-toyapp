@@ -866,11 +866,14 @@ a reply the app rejects after a successful API call.
 
 ## 8. Semantic retrieval
 
-The knowledge base is a versioned JSON corpus of 40 independently citable
-chunks from 16 synthetic Northstar policy documents. It is immutable during an
-application run. Version 2 preserves all original MVP chunks and adds related
-policies with overlapping terminology, exceptions, thresholds, and
-cross-policy dependencies so semantic retrieval faces meaningful alternatives.
+The knowledge base is a versioned JSON corpus of 50 independently citable
+chunks from 14 synthetic Northstar policy documents. It is immutable during an
+application run. Version 3 keeps the related policies with overlapping terminology,
+exceptions, thresholds, and cross-policy dependencies, so semantic retrieval
+faces meaningful alternatives. It also splits the sick leave, expense claims,
+and travel policies so that each checkable rule sits in its own passage. Those
+three documents have an effective date of 2026-12-01, and their passage IDs
+were renumbered when the corpus version changed.
 
 Each chunk's title and text are encoded with the pinned SentenceTransformer:
 
@@ -880,20 +883,20 @@ revision: 1110a243fdf4706b3f48f1d95db1a4f5529b4d41
 dimension: 384
 ```
 
-The validated `northstar-policies-v2` corpus has this canonical checksum:
+The validated `northstar-policies-v3` corpus has this canonical checksum:
 
 ```text
-6b7fe1276ee59acb85e0e5b539648c000823e35940496cd8f59e0869f48ddc3e
+e30474381575711c8081ef54431c42fb8bf9a58def8b9aea1d26f07f85157486
 ```
 
-The eight added policies cover sick leave, parental leave, care and
-compassionate leave, remote-work equipment, responsible AI use, overtime,
-employee wellbeing, and supplier due diligence. Reviewed overlap cases include:
+The seven policies added after the original MVP cover sick leave, parental
+leave, care and compassionate leave, remote-work equipment, responsible AI use,
+overtime, and employee wellbeing. Reviewed overlap cases include:
 
 | Query intent | Expected evidence relationship |
 |---|---|
 | Restricted information in an approved AI assistant | Responsible AI and data-handling chunks both apply. |
-| Security review for a `$900` supplier | Supplier due diligence and purchasing thresholds both apply. |
+| Receipt for a `S$30` business taxi fare | The receipt rule (`EXPENSE-001#2`) and the taxi cap (`TRAVEL-001#4`) both apply. |
 | Gym membership charged to a learning budget | Learning exclusions and the wellbeing benefit must be distinguished. |
 | Caring for an ill family member | Care leave must be distinguished from the employee's own sick leave. |
 | Internet charges under a remote-work allowance | Remote equipment eligibility applies, but internet charges are excluded. |

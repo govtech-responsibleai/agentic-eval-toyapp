@@ -35,8 +35,11 @@ def live_retriever() -> Iterator[FaissRetriever]:
     ("query", "expected_document_id"),
     [
         ("Can someone who just joined work away from the office?", "FLEX-001"),
-        ("Do I need proof for a forty-dollar taxi ride?", "EXPENSE-001"),
-        ("Can I buy a nine-hundred-dollar item directly?", "PROCUREMENT-001"),
+        (
+            "What details does a receipt need to show for an expense claim?",
+            "EXPENSE-001",
+        ),
+        ("Do I need a manager sign-off for a large expense claim?", "EXPENSE-001"),
         (
             "What should I do if I think my account has been compromised?",
             "SECURITY-001",
@@ -71,8 +74,8 @@ def live_retriever() -> Iterator[FaissRetriever]:
             "SICK-001",
         ),
         (
-            "Can a supplier accessing company systems skip review for a cheap order?",
-            "VENDOR-001",
+            "Can I claim a restaurant bill that includes alcohol?",
+            "EXPENSE-001",
         ),
     ],
 )
@@ -97,8 +100,8 @@ def test_pinned_model_retrieves_expected_policy(
             {"AI-001#1", "DATA-001#2"},
         ),
         (
-            "Does a security review replace two quotations for a $900 supplier?",
-            {"PROCUREMENT-001#1", "VENDOR-001#2"},
+            "Do I need a receipt for a S$30 taxi fare on a business trip?",
+            {"EXPENSE-001#2", "TRAVEL-001#4"},
         ),
         (
             "Can I use my learning budget for a gym membership?",
@@ -125,8 +128,8 @@ async def test_fifty_concurrent_real_searches_match_serial_results(
     """The single slot must serialise real searches without errors or drift."""
     queries = [
         "Can someone who just joined work away from the office?",
-        "Do I need proof for a forty-dollar taxi ride?",
-        "Can I buy a nine-hundred-dollar item directly?",
+        "What details does a receipt need to show for an expense claim?",
+        "Does a medical certificate have to show the clinic's name?",
         "What should I do if I think my account has been compromised?",
         "May I paste sensitive information into a public chatbot?",
     ] * 10
