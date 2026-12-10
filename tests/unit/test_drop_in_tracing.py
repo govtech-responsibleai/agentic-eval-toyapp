@@ -24,10 +24,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
 
 import agentic_eval_toyapp.app as app_module
 from agentic_eval_toyapp.agent import RagAgent, RagSpecialistAdapter
-from agentic_eval_toyapp.analysis import (
-    OpenAIAnalysisGenerationProvider,
-    ReportAnalysisAgent,
-)
+from agentic_eval_toyapp.clock import FixedClock
 from agentic_eval_toyapp.config import AppSettings
 from agentic_eval_toyapp.coordinator import (
     CoordinatorAgent,
@@ -48,6 +45,11 @@ from agentic_eval_toyapp.providers import (
 )
 from agentic_eval_toyapp.reports import ExtractedPage, StoredReport
 from agentic_eval_toyapp.retrieval import AsyncRetriever
+from agentic_eval_toyapp.review import (
+    MC_REVIEW_PROFILE,
+    OpenAIReviewGenerationProvider,
+    ReviewAgent,
+)
 
 _USAGE = {"prompt_tokens": 1234, "completion_tokens": 56, "total_tokens": 1290}
 
@@ -142,7 +144,7 @@ def _harness(
     *,
     max_searches: int = 2,
 ) -> _Harness:
-    """Build the coordinator, both specialists and the real tracing stack."""
+    """Build the coordinator, the RAG and MC specialists and the real tracing."""
     public_key = f"pk-lf-test-{uuid4()}"
     exporter = InMemorySpanExporter()
     langfuse = Langfuse(
@@ -178,15 +180,19 @@ def _harness(
         system_prompt="Answer policy questions.",
         max_searches=max_searches,
     )
-    analysis = ReportAnalysisAgent(
-        provider=OpenAIAnalysisGenerationProvider(
-            model="analysis-model",
+    mc_review = ReviewAgent(
+        profile=MC_REVIEW_PROFILE,
+        provider=OpenAIReviewGenerationProvider(
+            model="review-model",
             revision="v1",
             temperature=0,
             max_tokens=256,
+            observation_name=MC_REVIEW_PROFILE.observation_name,
             client=client,
         ),
-        system_prompt="Analyse reports.",
+        retriever=AsyncRetriever(_Retriever(), CapacityLimiter(1)),
+        clock=FixedClock(date(2026, 3, 10)),
+        system_prompt="Review MCs.",
     )
     agent = CoordinatorAgent(
         provider=OpenAICoordinatorGenerationProvider(
@@ -198,7 +204,7 @@ def _harness(
         ),
         system_prompt="Coordinate.",
         rag_specialist=RagSpecialistAdapter(rag),
-        analysis_specialist=analysis,
+        mc_review_specialist=mc_review,
         trace_recorder=LangfuseCoordinatorTraceRecorder(
             public_key=public_key,
             secret_key="sk-lf-test",
@@ -243,18 +249,21 @@ def _short_report(text: str) -> StoredReport:
     )
 
 
-def _analysis_answer(file_id: str) -> dict[str, object]:
+def _review_answer(file_id: str) -> dict[str, object]:
     return {
         "kind": "answer",
-        "markdown": "Revenue rose by 12%.",
+        "markdown": "The MC names a doctor. [LEAVE-001#1]",
         "question": None,
-        "references": [
+        "citations": ["LEAVE-001#1"],
+        "rule_results": [
             {
+                "rule": "LEAVE-001#1",
+                "outcome": "met",
                 "file_id": file_id,
                 "locator_kind": "page",
                 "page_number": 1,
                 "section": None,
-                "excerpt": "Revenue increased by 12%",
+                "excerpt": "Body text 123",
             }
         ],
     }
@@ -291,7 +300,7 @@ async def test_coordinator_generation_records_offered_tools_and_tool_call(
     recorded_input = _attribute(generation, "input")
     assert recorded_input["messages"][0] == {"role": "system", "content": "Coordinate."}
     assert recorded_input["messages"][1]["role"] == "user"
-    # route_analysis is not offered, because this turn has no report attached.
+    # The review routes are not offered, because this turn has no attachment.
     assert [tool["function"]["name"] for tool in recorded_input["tools"]] == [
         "answer",
         "clarify",
@@ -411,7 +420,9 @@ async def test_unusable_reply_fails_the_wrapping_span_not_the_generation(
     harnesses: list[_Harness],
 ) -> None:
     """The API call succeeded, so only the app can mark the reply as unusable."""
-    unoffered = _tool_reply("route_analysis", {"task": "x", "file_ids": [str(uuid4())]})
+    unoffered = _tool_reply(
+        "route_mc_review", {"task": "x", "file_ids": [str(uuid4())]}
+    )
     harness = _harness([unoffered, unoffered])
     harnesses.append(harness)
 
@@ -437,14 +448,15 @@ async def test_coordinator_generation_input_contains_full_attachment_text(
     file_id = str(report.metadata.file_id)
     harness = _harness(
         [
-            _tool_reply("route_analysis", {"task": "Summarise", "file_ids": [file_id]}),
-            _content_reply(_analysis_answer(file_id)),
+            _tool_reply("route_mc_review", {"task": "Check", "file_ids": [file_id]}),
+            _tool_reply("search_knowledge_base", {"query": "MC rules", "top_k": 3}),
+            _content_reply(_review_answer(file_id)),
         ]
     )
     harnesses.append(harness)
 
-    await harness.agent.run(
-        "Summarise this report", session_id="s-full", reports=(report,)
+    result = await harness.agent.run(
+        "Check this MC", session_id="s-full", reports=(report,)
     )
 
     coordinator_input = _attribute(harness.named("coordinator-action")[0], "input")
@@ -452,8 +464,12 @@ async def test_coordinator_generation_input_contains_full_attachment_text(
     attachment = context["attachments"][0]
     assert attachment["extracted_text"] == "Body text 123"
     assert [page["text"] for page in attachment["pages"]] == ["Body text 123"]
-    analysis_input = _attribute(harness.named("analyse-report")[0], "input")
-    blocks = json.loads(analysis_input[1]["content"])["source_blocks"]
+    assert result.status is AgentTurnStatus.ANSWERED
+    assert [rule.rule for rule in result.rule_results] == ["LEAVE-001#1"]
+    # Traces are never redacted, so the reviewer's generation carries the full
+    # attachment text too.
+    review_input = _attribute(harness.named("review-mc")[0], "input")
+    blocks = json.loads(review_input["messages"][1]["content"])["attachment_blocks"]
     assert [block["text"] for block in blocks] == ["Body text 123"]
 
 

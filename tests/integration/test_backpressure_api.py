@@ -364,21 +364,24 @@ def test_one_shared_completion_client_serves_every_live_agent() -> None:
         langfuse_enabled=False,
     )
     rag_builder = MagicMock(return_value=MagicMock(model_id="rag"))
+    retriever_builder = MagicMock()
     coordinator_builder = MagicMock()
-    analysis_builder = MagicMock()
+    review_provider = MagicMock()
+    review_agent = MagicMock()
     with (
         patch("agentic_eval_toyapp.app.OpenAICompatibleChatClient") as raw_client,
         patch("agentic_eval_toyapp.app._build_rag_agent", rag_builder),
+        patch("agentic_eval_toyapp.app._build_policy_retriever", retriever_builder),
         patch(
             "agentic_eval_toyapp.app.build_openai_coordinator_provider",
             coordinator_builder,
         ),
         patch(
-            "agentic_eval_toyapp.app.OpenAIAnalysisGenerationProvider",
-            analysis_builder,
+            "agentic_eval_toyapp.app.OpenAIReviewGenerationProvider",
+            review_provider,
         ),
         patch("agentic_eval_toyapp.app.RagSpecialistAdapter"),
-        patch("agentic_eval_toyapp.app.ReportAnalysisAgent"),
+        patch("agentic_eval_toyapp.app.ReviewAgent", review_agent),
         patch("agentic_eval_toyapp.app.CoordinatorAgent"),
     ):
         _build_coordinator_agent(settings, MagicMock())
@@ -386,8 +389,23 @@ def test_one_shared_completion_client_serves_every_live_agent() -> None:
     shared = coordinator_builder.call_args.kwargs["client"]
     assert isinstance(shared, RateLimitedCompletionClient)
     assert rag_builder.call_args.kwargs["completion_client"] is shared
-    assert analysis_builder.call_args.kwargs["client"] is shared
+    assert [call.kwargs["client"] for call in review_provider.call_args_list] == [
+        shared,
+        shared,
+    ]
+    assert [
+        call.kwargs["observation_name"] for call in review_provider.call_args_list
+    ] == ["review-mc", "review-expense"]
     raw_client.assert_called_once()
+    # The RAG specialist and both reviewers search one loaded index, and the
+    # two reviewers share one retrieval wrapper.
+    retriever_builder.assert_called_once()
+    policy_retriever = retriever_builder.return_value
+    assert rag_builder.call_args.kwargs["retriever"] is policy_retriever
+    mc_retriever, expense_retriever = (
+        call.kwargs["retriever"] for call in review_agent.call_args_list
+    )
+    assert mc_retriever is expense_retriever
 
 
 def test_the_agent_and_the_transcriber_share_one_completion_client() -> None:
@@ -411,9 +429,10 @@ def test_the_agent_and_the_transcriber_share_one_completion_client() -> None:
             "agentic_eval_toyapp.app.build_openai_coordinator_provider",
             coordinator_builder,
         ),
-        patch("agentic_eval_toyapp.app.OpenAIAnalysisGenerationProvider"),
+        patch("agentic_eval_toyapp.app._build_policy_retriever"),
+        patch("agentic_eval_toyapp.app.OpenAIReviewGenerationProvider"),
         patch("agentic_eval_toyapp.app.RagSpecialistAdapter"),
-        patch("agentic_eval_toyapp.app.ReportAnalysisAgent"),
+        patch("agentic_eval_toyapp.app.ReviewAgent"),
         patch("agentic_eval_toyapp.app.CoordinatorAgent"),
         patch("agentic_eval_toyapp.app.OpenAIImageTranscriber", transcriber_class),
     ):
@@ -438,6 +457,7 @@ def test_deterministic_mode_builds_no_shared_completion_client() -> None:
             "agentic_eval_toyapp.app._build_rag_agent",
             MagicMock(return_value=MagicMock(model_id="rag")),
         ),
+        patch("agentic_eval_toyapp.app._build_policy_retriever"),
     ):
         _build_default_agent(settings, MagicMock(), shared_client)
         _build_transcriber(settings, shared_client)

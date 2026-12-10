@@ -20,12 +20,8 @@ from tests.support.fake_clock import FakeClock
 from tests.support.images import ImageFormat, make_image
 
 from agentic_eval_toyapp.agent import RagAgent, RagSpecialistAdapter
-from agentic_eval_toyapp.analysis import (
-    DeterministicAnalysisGenerationProvider,
-    ReportAnalysisAgent,
-    load_analysis_prompt,
-)
 from agentic_eval_toyapp.app import AgentInitialisationError, create_app
+from agentic_eval_toyapp.clock import FixedClock
 from agentic_eval_toyapp.config import AgentMode, AppSettings, GenerationProviderKind
 from agentic_eval_toyapp.coordinator import (
     CoordinatorAgent,
@@ -60,6 +56,14 @@ from agentic_eval_toyapp.providers import (
 )
 from agentic_eval_toyapp.reports import ReportProcessor, StoredReport
 from agentic_eval_toyapp.retrieval import AsyncRetriever
+from agentic_eval_toyapp.review import (
+    EXPENSE_REVIEW_PROFILE,
+    MC_REVIEW_PROFILE,
+    DeterministicReviewGenerationProvider,
+    ReviewAgent,
+    ReviewProfile,
+    load_review_prompt,
+)
 from agentic_eval_toyapp.session_memory import (
     SESSION_ALLOWANCE_BYTES,
     SessionMemoryLedger,
@@ -156,13 +160,37 @@ def _build_coordinator(retriever: _PolicyRetriever | None = None) -> Coordinator
     )
 
 
+def _build_review_agent(
+    profile: ReviewProfile, retriever: AsyncRetriever
+) -> ReviewAgent:
+    return ReviewAgent(
+        profile=profile,
+        provider=DeterministicReviewGenerationProvider(profile),
+        retriever=retriever,
+        clock=FixedClock(date(2026, 12, 10)),
+        system_prompt=load_review_prompt(profile),
+    )
+
+
+def _build_review_coordinator(retriever: _PolicyRetriever) -> CoordinatorAgent:
+    """Wire both review specialists to one shared searcher, as the app does."""
+    shared = AsyncRetriever(retriever, CapacityLimiter(1))
+    return CoordinatorAgent(
+        provider=DeterministicCoordinatorGenerationProvider(),
+        system_prompt=load_coordinator_prompt(),
+        rag_specialist=RagSpecialistAdapter(_build_agent(retriever)),
+        mc_review_specialist=_build_review_agent(MC_REVIEW_PROFILE, shared),
+        expense_review_specialist=_build_review_agent(EXPENSE_REVIEW_PROFILE, shared),
+    )
+
+
 def _build_client(
     *,
     agent: AgentRunner | None = None,
     agent_factory: Callable[[], AgentRunner] | None = None,
     max_turns: int = 10,
 ) -> Client:
-    settings = AppSettings(session_max_turns=max_turns)
+    settings = AppSettings(session_max_turns=max_turns, langfuse_enabled=False)
     application = create_app(
         settings,
         session_store=InMemorySessionStore(max_turns=max_turns),
@@ -501,7 +529,7 @@ def test_report_limits_and_invalid_session_fail_before_agent_execution(
             f"/api/v1/sessions/{session_id}/messages",
             json={
                 "message": "Use these reports",
-                "file_ids": [str(uuid4()), str(uuid4())],
+                "file_ids": [str(uuid4()) for _ in range(11)],
             },
         )
     duplicate = client.post(
@@ -560,10 +588,10 @@ def test_opt_in_coordinator_mode_delegates_policy_turns_to_rag() -> None:
                 )
             },
         ).json()
-        analysis = client.post(
+        review = client.post(
             f"/api/v1/sessions/{session_id}/messages",
             json={
-                "message": "Summarise the main findings.",
+                "message": "Please check this MC meets the policy.",
                 "file_ids": [uploaded["file_id"]],
             },
         )
@@ -590,41 +618,48 @@ def test_opt_in_coordinator_mode_delegates_policy_turns_to_rag() -> None:
         ("coordinator", "return_response"),
     ]
     assert retriever.queries == ["How many annual leave days do employees receive?"]
-    assert analysis.json()["result"]["termination_reason"] == ("specialist_unavailable")
-    assert analysis.json()["result"]["execution_steps"][-1]["action"] == (
-        "route_analysis"
+    assert review.json()["result"]["termination_reason"] == "specialist_unavailable"
+    assert review.json()["result"]["execution_steps"][-1]["action"] == (
+        "route_mc_review"
     )
 
 
-def test_coordinator_analysis_uses_uploaded_report_only_after_message_send() -> None:
-    """The normal API should route a submitted report and return typed evidence."""
-    coordinator = CoordinatorAgent(
-        provider=DeterministicCoordinatorGenerationProvider(),
-        system_prompt=load_coordinator_prompt(),
-        analysis_specialist=ReportAnalysisAgent(
-            provider=DeterministicAnalysisGenerationProvider(),
-            system_prompt=load_analysis_prompt(),
-        ),
-    )
-    client = _build_client(agent=coordinator)
+def test_capabilities_list_review_actions() -> None:
+    client = _build_client(agent=_CountingAgent())
+
+    actions = client.get("/api/v1/capabilities").json()["actions"]
+
+    assert actions == [
+        "answer",
+        "clarify",
+        "route_rag",
+        "route_mc_review",
+        "route_expense_review",
+    ]
+
+
+def test_mc_review_turn_end_to_end_deterministic() -> None:
+    """An uploaded MC reaches the MC reviewer only after the message is sent."""
+    retriever = _PolicyRetriever()
+    client = _build_client(agent=_build_review_coordinator(retriever))
     session_id = client.post("/api/v1/sessions").json()["session_id"]
     uploaded = client.post(
         f"/api/v1/sessions/{session_id}/files",
         files={
             "file": (
-                "quarterly.md",
-                b"# Findings\nRevenue rose 18%.\n# Limitation\nSingapore only.",
-                "text/markdown",
+                "mc.txt",
+                b"Medical certificate. Patient unfit for duty for 2 days.",
+                "text/plain",
             )
         },
     )
     assert uploaded.status_code == 201
-    assert client.get(f"/api/v1/sessions/{session_id}").json()["messages"] == []
+    assert retriever.queries == []
 
     response = client.post(
         f"/api/v1/sessions/{session_id}/messages",
         json={
-            "message": "Summarise the main findings and limitation.",
+            "message": "Please check this MC meets the policy",
             "file_ids": [uploaded.json()["file_id"]],
         },
     )
@@ -632,21 +667,44 @@ def test_coordinator_analysis_uses_uploaded_report_only_after_message_send() -> 
     assert response.status_code == 200
     result = response.json()["result"]
     assert result["status"] == "answered"
-    assert result["model_calls"] == 2
-    assert result["searches"] == 0
-    assert result["citations"] == []
-    assert result["retrieved_chunks"] == []
-    assert {item["locator"]["section"] for item in result["attachment_references"]} == {
-        "Findings",
-        "Limitation",
-    }
-    assert [(step["agent"], step["action"]) for step in result["execution_steps"]] == [
-        ("coordinator", "inspect_input"),
-        ("coordinator", "route_analysis"),
-        ("analysis", "inspect_content"),
-        ("analysis", "answer"),
-        ("coordinator", "return_response"),
+    assert result["rule_results"]
+    retrieved_ids = {chunk["chunk_id"] for chunk in result["retrieved_chunks"]}
+    assert set(result["citations"]) <= retrieved_ids
+    assert {rule["rule"] for rule in result["rule_results"]} <= retrieved_ids
+    assert retriever.queries == [MC_REVIEW_PROFILE.deterministic_query]
+    agents = [step["agent"] for step in result["execution_steps"]]
+    assert "mc_review" in agents
+    assert "analysis" not in agents
+    assert [(step["agent"], step["action"]) for step in result["execution_steps"]][
+        :2
+    ] == [("coordinator", "inspect_input"), ("coordinator", "route_mc_review")]
+
+
+def test_message_accepts_ten_attachments_by_default() -> None:
+    agent = _CountingAgent()
+    client = _build_client(agent=agent)
+    session_id = client.post("/api/v1/sessions").json()["session_id"]
+    file_ids = [
+        client.post(
+            f"/api/v1/sessions/{session_id}/files",
+            files={"file": (f"receipt-{index}.txt", b"Taxi $12", "text/plain")},
+        ).json()["file_id"]
+        for index in range(10)
     ]
+
+    accepted = client.post(
+        f"/api/v1/sessions/{session_id}/messages",
+        json={"message": "Check my receipts", "file_ids": file_ids},
+    )
+    too_many = client.post(
+        f"/api/v1/sessions/{session_id}/messages",
+        json={"message": "Check my receipts", "file_ids": [*file_ids, str(uuid4())]},
+    )
+
+    assert accepted.status_code == 200
+    assert agent.report_ids == [tuple(file_ids)]
+    assert too_many.status_code == 422
+    assert too_many.json()["code"] == "too_many_attachments"
 
 
 def test_file_derived_policy_task_uses_only_corpus_evidence() -> None:

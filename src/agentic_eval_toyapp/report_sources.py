@@ -40,7 +40,7 @@ def _source_sections(attachment: CoordinatorAttachment) -> tuple[SourceBlock, ..
         )
     if attachment.text_origin == "transcribed":
         # A transcription has no headings of its own to split on, so the whole
-        # text is one section with a fixed name the analysis can cite.
+        # text is one section with a fixed name that a review can cite.
         return (
             SourceBlock(
                 file_id=attachment.file_id,

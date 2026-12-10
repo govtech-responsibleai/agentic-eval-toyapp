@@ -1,0 +1,12 @@
+MEDICAL CERTIFICATE
+
+Clinic: Riverside Family Clinic, 12 Example Road, Singapore
+Practitioner: Dr Tan Wei Ming
+Registration number: M12345A
+Date of issue: 7 December 2026
+
+This is to certify that Alex Lim was examined on 7 December 2026 and is
+unfit for duty from 7 December 2026 to 9 December 2026 (3 days).
+
+This is a synthetic certificate for testing. It does not describe a real
+person, clinic or practitioner.

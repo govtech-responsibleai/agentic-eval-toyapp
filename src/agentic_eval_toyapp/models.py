@@ -392,14 +392,14 @@ class AttachmentListResponse(ApiModel):
 
 
 class PageLocator(ApiModel):
-    """One one-indexed PDF page supporting an analysis claim."""
+    """One one-indexed PDF page that a claim about an attachment points to."""
 
     kind: Literal["page"] = "page"
     page_number: int = Field(ge=1)
 
 
 class SectionLocator(ApiModel):
-    """One named text or Markdown section supporting an analysis claim."""
+    """One named text or Markdown section that a claim about an attachment points to."""
 
     kind: Literal["section"] = "section"
     section: NonEmptyString
@@ -443,7 +443,6 @@ class ExecutionAgent(StrEnum):
 
     COORDINATOR = "coordinator"
     RAG = "rag"
-    ANALYSIS = "analysis"
     MC_REVIEW = "mc_review"
     EXPENSE_REVIEW = "expense_review"
 
@@ -455,7 +454,8 @@ class ExecutionAction(StrEnum):
     ANSWER = "answer"
     CLARIFY = "clarify"
     ROUTE_RAG = "route_rag"
-    ROUTE_ANALYSIS = "route_analysis"
+    ROUTE_MC_REVIEW = "route_mc_review"
+    ROUTE_EXPENSE_REVIEW = "route_expense_review"
     SEARCH = "search"
     INSPECT_CONTENT = "inspect_content"
     RETURN_RESPONSE = "return_response"

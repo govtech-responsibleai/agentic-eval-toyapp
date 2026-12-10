@@ -685,6 +685,81 @@ h3 {
   color: var(--muted);
 }
 
+/* Rule results sit below the review answer, one card per rule checked. */
+.message-body .rule-results {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.85rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.message-body .rule-result {
+  margin: 0;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-left-width: 4px;
+  border-radius: var(--radius-small);
+  background: var(--surface-solid);
+}
+
+.message-body .rule-met {
+  border-left-color: var(--success);
+}
+
+.message-body .rule-not-met {
+  border-left-color: var(--danger);
+}
+
+.message-body .rule-cannot-tell {
+  border-left-color: var(--warning);
+}
+
+.rule-result-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+}
+
+.rule-id {
+  color: var(--primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.rule-outcome {
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.rule-met .rule-outcome {
+  color: var(--success);
+}
+
+.rule-not-met .rule-outcome {
+  color: var(--danger);
+}
+
+.rule-cannot-tell .rule-outcome {
+  color: var(--warning);
+}
+
+.message-body .rule-evidence {
+  margin: 0.45rem 0 0;
+}
+
+.message-body .rule-evidence p {
+  margin: 0;
+}
+
+.message-body .rule-evidence-locator {
+  margin-top: 0.2rem;
+  font-size: 0.72rem;
+}
+
 .message-body pre {
   max-width: 100%;
   margin: 0.75rem 0;

@@ -382,7 +382,8 @@ def test_coordinator_capabilities_advertise_multi_agent_tracing() -> None:
         "answer",
         "clarify",
         "route_rag",
-        "route_analysis",
+        "route_mc_review",
+        "route_expense_review",
     ]
 
 
@@ -402,7 +403,13 @@ def test_capabilities_advertise_only_operational_chat_features() -> None:
             "controlled_scenarios": False,
             "file_uploads": True,
         },
-        "actions": ["answer", "clarify", "route_rag", "route_analysis"],
+        "actions": [
+            "answer",
+            "clarify",
+            "route_rag",
+            "route_mc_review",
+            "route_expense_review",
+        ],
         "output_formats": ["application/json"],
     }
 
@@ -475,12 +482,16 @@ def test_coordinator_and_rag_agents_share_the_lifespan_limiter() -> None:
         langfuse_enabled=False,
     )
     limiter = CapacityLimiter(1)
-    with patch("agentic_eval_toyapp.app._build_rag_agent") as build_rag:
-        build_rag.side_effect = RuntimeError("stop after capturing arguments")
-        with pytest.raises(RuntimeError, match="stop after capturing"):
-            _build_coordinator_agent(settings, limiter)
+    with (
+        patch("agentic_eval_toyapp.app._build_policy_retriever"),
+        patch("agentic_eval_toyapp.app._build_rag_agent") as build_rag,
+        patch("agentic_eval_toyapp.app.AsyncRetriever") as async_retriever,
+    ):
+        _build_coordinator_agent(settings, limiter)
 
     assert build_rag.call_args.args[1] is limiter
+    # The review specialists search through the same single retrieval slot.
+    assert async_retriever.call_args.args[1] is limiter
 
 
 def test_lifespan_binds_a_single_slot_limiter_to_the_default_factory() -> None:

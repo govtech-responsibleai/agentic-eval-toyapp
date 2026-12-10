@@ -13,6 +13,7 @@ from tests.support.images import make_image
 
 from agentic_eval_toyapp.coordinator import CoordinatorAgent
 from agentic_eval_toyapp.demo import (
+    DEMO_DIRECTORY,
     DemoLoadError,
     load_demo,
     load_demos,
@@ -317,7 +318,6 @@ BUNDLED_DEMO_SESSION_IDS = {
     UUID("abbffcea-78b5-4a04-a9b2-07e2668a595a"),
     UUID("4729cc43-f976-4869-925a-cae62dee9fc4"),
     UUID("44db0e4b-0582-4dd8-b5b3-90221914aafc"),
-    UUID("949090b5-5cbe-4d7d-a8e8-9263d163a5a3"),
 }
 
 
@@ -332,17 +332,26 @@ def test_load_bundled_demos() -> None:
             assert assistant_msg.role is ConversationRole.ASSISTANT
 
 
-def test_bundled_report_demo_carries_its_uploaded_report() -> None:
-    """The ZIP demo ships the Q2 service review with verified bytes."""
-    demo = next(
-        demo
-        for demo in load_demos()
-        if demo.session_id == UUID("949090b5-5cbe-4d7d-a8e8-9263d163a5a3")
+def test_bundled_demos_are_exactly_the_policy_demos() -> None:
+    """Every bundled demo is a policy Q&A session with no uploaded files."""
+    demos = load_demos()
+
+    bundled = (
+        path.name
+        for path in DEMO_DIRECTORY.iterdir()
+        if path.suffix in {".json", ".zip"}
     )
-    assert [report.metadata.filename for report in demo.reports] == [
-        "northstar-q2-service-review.md"
+    assert sorted(bundled) == [
+        "TC-004-01.json",
+        "TC-004-02.json",
+        "TC-006-01.json",
     ]
-    assert demo.reports[0].metadata.media_type is AttachmentMediaType.MARKDOWN
+    assert sorted(demo.title.split(":", 1)[0] for demo in demos) == [
+        "TC-004-01",
+        "TC-004-02",
+        "TC-006-01",
+    ]
+    assert all(demo.reports == () for demo in demos)
 
 
 def test_bundled_demos_carry_their_langfuse_project_url() -> None:

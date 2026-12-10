@@ -377,7 +377,7 @@ def processed_from_transcription(
     """Store a normalised image with its transcription as its extracted text.
 
     An illegible image is refused rather than stored with blank text, because a
-    file without text would give the analysis nothing to work from.
+    file without text would give a review nothing to work from.
     """
     if not transcription.legible:
         raise AttachmentUnreadableError("image text could not be read")

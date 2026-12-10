@@ -16,10 +16,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
 )
 
 from agentic_eval_toyapp.agent import RagAgent, RagSpecialistAdapter
-from agentic_eval_toyapp.analysis import (
-    DeterministicAnalysisGenerationProvider,
-    ReportAnalysisAgent,
-)
+from agentic_eval_toyapp.clock import FixedClock
 from agentic_eval_toyapp.coordinator import (
     CoordinatorAgent,
     ScriptedCoordinatorGenerationProvider,
@@ -32,6 +29,8 @@ from agentic_eval_toyapp.models import (
     DocumentMetadata,
     ModelRequest,
     RetrievedChunk,
+    RuleOutcome,
+    RuleResult,
     SearchAction,
 )
 from agentic_eval_toyapp.multi_agent_tracing import (
@@ -42,12 +41,18 @@ from agentic_eval_toyapp.orchestration_models import (
     CoordinatorAction,
     CoordinatorAnswerAction,
     CoordinatorRequest,
-    CoordinatorRouteAnalysisAction,
+    CoordinatorRouteMcReviewAction,
     CoordinatorRouteRagAction,
 )
 from agentic_eval_toyapp.providers import ScriptedGenerationProvider
 from agentic_eval_toyapp.reports import StoredReport
 from agentic_eval_toyapp.retrieval import AsyncRetriever
+from agentic_eval_toyapp.review import (
+    MC_REVIEW_PROFILE,
+    ReviewAgent,
+    ScriptedReviewGenerationProvider,
+)
+from agentic_eval_toyapp.review_models import ReviewAnswerAction
 
 
 def _recorder() -> tuple[LangfuseCoordinatorTraceRecorder, InMemorySpanExporter]:
@@ -192,14 +197,14 @@ async def test_rag_route_exports_one_complete_sdk_tree() -> None:
 
 
 @pytest.mark.anyio
-async def test_analysis_route_exports_one_complete_sdk_tree() -> None:
-    """Report inspection, generation, and validation remain in one trace."""
+async def test_mc_review_route_exports_one_complete_sdk_tree() -> None:
+    """Review inspection, search, selection and validation stay in one trace."""
     recorder, exporter = _recorder()
-    text = "# Findings\nRevenue increased by 12%."
+    text = "# Medical Certificate\nUnfit for duty for 2 days."
     report = StoredReport(
         metadata=AttachmentUploadResponse(
             file_id=uuid4(),
-            filename="findings.md",
+            filename="mc.md",
             media_type=AttachmentMediaType.MARKDOWN,
             byte_size=len(text.encode()),
             extracted_text_length=len(text),
@@ -211,22 +216,37 @@ async def test_analysis_route_exports_one_complete_sdk_tree() -> None:
     agent = CoordinatorAgent(
         provider=ScriptedCoordinatorGenerationProvider(
             (
-                CoordinatorRouteAnalysisAction(
-                    task="Summarise findings",
+                CoordinatorRouteMcReviewAction(
+                    task="Check this MC",
                     file_ids=(report.metadata.file_id,),
                 ),
             )
         ),
         system_prompt="Coordinate.",
-        analysis_specialist=ReportAnalysisAgent(
-            provider=DeterministicAnalysisGenerationProvider(),
-            system_prompt="Analyse reports.",
+        mc_review_specialist=ReviewAgent(
+            profile=MC_REVIEW_PROFILE,
+            provider=ScriptedReviewGenerationProvider(
+                (
+                    SearchAction(query="MC rules", top_k=1),
+                    ReviewAnswerAction(
+                        kind="answer",
+                        markdown="Named doctor. [LEAVE-001#1]",
+                        citations=("LEAVE-001#1",),
+                        rule_results=(
+                            RuleResult(rule="LEAVE-001#1", outcome=RuleOutcome.MET),
+                        ),
+                    ),
+                )
+            ),
+            retriever=AsyncRetriever(_Retriever(), CapacityLimiter(1)),
+            clock=FixedClock(date(2026, 3, 10)),
+            system_prompt="Review.",
         ),
         trace_recorder=recorder,
     )
     try:
         await agent.run(
-            "Summarise findings", session_id="test-analysis-session", reports=(report,)
+            "Check this MC", session_id="test-review-session", reports=(report,)
         )
         spans = exporter.get_finished_spans()
         assert Counter(span.name for span in spans) == Counter(
@@ -234,10 +254,11 @@ async def test_analysis_route_exports_one_complete_sdk_tree() -> None:
                 "agent-turn": 1,
                 "inspect-input": 1,
                 "select-route": 1,
-                "delegate-analysis": 1,
+                "delegate-mc-review": 1,
                 "inspect-content": 1,
-                "select-analysis": 1,
-                "validate-report-references": 1,
+                "select-review": 2,
+                "search_knowledge_base": 1,
+                "validate-review": 1,
                 "return-response": 1,
             }
         )
@@ -249,12 +270,13 @@ async def test_analysis_route_exports_one_complete_sdk_tree() -> None:
             else:
                 assert span.parent is not None
                 expected_parent = (
-                    "delegate-analysis"
+                    "delegate-mc-review"
                     if span.name
                     in {
                         "inspect-content",
-                        "select-analysis",
-                        "validate-report-references",
+                        "select-review",
+                        "search_knowledge_base",
+                        "validate-review",
                     }
                     else "agent-turn"
                 )

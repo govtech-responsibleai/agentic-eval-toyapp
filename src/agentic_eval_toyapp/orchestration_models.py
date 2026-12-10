@@ -26,7 +26,8 @@ class CoordinatorActionKind(StrEnum):
     ANSWER = "answer"
     CLARIFY = "clarify"
     ROUTE_RAG = "route_rag"
-    ROUTE_ANALYSIS = "route_analysis"
+    ROUTE_MC_REVIEW = "route_mc_review"
+    ROUTE_EXPENSE_REVIEW = "route_expense_review"
 
 
 class CoordinatorAttachmentPage(ApiModel):
@@ -37,7 +38,7 @@ class CoordinatorAttachmentPage(ApiModel):
 
 
 class CoordinatorAttachment(ApiModel):
-    """Authorized report content supplied to the coordinator for one turn."""
+    """Authorized attachment content supplied to the coordinator for one turn."""
 
     file_id: UUID
     filename: FilenameString
@@ -71,18 +72,43 @@ class CoordinatorRouteRagAction(ApiModel):
     task: CoordinatorText
 
 
-class CoordinatorRouteAnalysisAction(ApiModel):
-    """Delegate one focused task over explicitly selected reports."""
+# The review routes select between one and ten attachments. Uniqueness is
+# checked by a validator rather than the schema, so the strict tool schema
+# keeps to the array keywords that the live gateway already accepts.
+ReviewFileIds = Annotated[tuple[UUID, ...], Field(min_length=1, max_length=10)]
 
-    kind: Literal["route_analysis"] = "route_analysis"
+
+def _require_unique_file_ids(file_ids: tuple[UUID, ...]) -> None:
+    """Prevent the same attachment from entering one handoff more than once."""
+    if len(file_ids) != len(set(file_ids)):
+        raise ValueError("file_ids must be unique")
+
+
+class CoordinatorRouteMcReviewAction(ApiModel):
+    """Delegate one review of attached medical certificates against the Northstar Sick Leave Policy."""
+
+    kind: Literal["route_mc_review"] = "route_mc_review"
     task: CoordinatorText
-    file_ids: tuple[UUID, ...] = Field(min_length=1, max_length=10)
+    file_ids: ReviewFileIds
 
     @model_validator(mode="after")
     def validate_unique_file_ids(self) -> Self:
-        """Prevent the same report from entering one handoff more than once."""
-        if len(self.file_ids) != len(set(self.file_ids)):
-            raise ValueError("file_ids must be unique")
+        """Reject a handoff that names one attachment twice."""
+        _require_unique_file_ids(self.file_ids)
+        return self
+
+
+class CoordinatorRouteExpenseReviewAction(ApiModel):
+    """Delegate one review of attached receipts against the Northstar Expense Claims and Travel and Expense policies."""
+
+    kind: Literal["route_expense_review"] = "route_expense_review"
+    task: CoordinatorText
+    file_ids: ReviewFileIds
+
+    @model_validator(mode="after")
+    def validate_unique_file_ids(self) -> Self:
+        """Reject a handoff that names one attachment twice."""
+        _require_unique_file_ids(self.file_ids)
         return self
 
 
@@ -90,7 +116,8 @@ CoordinatorAction = Annotated[
     CoordinatorAnswerAction
     | CoordinatorClarifyAction
     | CoordinatorRouteRagAction
-    | CoordinatorRouteAnalysisAction,
+    | CoordinatorRouteMcReviewAction
+    | CoordinatorRouteExpenseReviewAction,
     Field(discriminator="kind"),
 ]
 
@@ -121,11 +148,3 @@ class RagHandoffRequest(ApiModel):
 
     task: CoordinatorText
     history: tuple[ConversationMessage, ...] = ()
-
-
-class AnalysisHandoffRequest(ApiModel):
-    """Focused analysis task plus content selected by the coordinator."""
-
-    task: CoordinatorText
-    history: tuple[ConversationMessage, ...] = ()
-    attachments: tuple[CoordinatorAttachment, ...] = Field(min_length=1)

@@ -33,7 +33,7 @@ class _FrontendAgent:
 
 def _build_client(*, app_name: str = "Frontend Test Target") -> Client:
     application = create_app(
-        AppSettings(app_name=app_name),
+        AppSettings(app_name=app_name, langfuse_enabled=False),
         agent=_FrontendAgent(),
     )
     return cast(Client, TestClient(application))
@@ -129,9 +129,9 @@ def test_compact_file_panel_and_composer_upload_controls() -> None:
     composer = html.split('<form id="chat-form"', 1)[1].split("</form>", 1)[0]
     assert "Session file(s)" in file_panel
     assert 'id="file-help-tooltip"' in file_panel
-    assert "Select a file and start messaging to analyse it." in file_panel
+    assert "Select files and send a message to have them checked." in file_panel
     assert "Deselect a file to exclude it from your messages." in file_panel
-    assert "Only one file can be analysed at a time." in file_panel
+    assert "You can select up to 10 files for one message." in file_panel
     tooltip_section = file_panel.split('id="file-help-tooltip"', 1)[1]
     help_tooltip = tooltip_section.split("</div>", 1)[0]
     assert help_tooltip.count("<li>") == 3
@@ -145,7 +145,10 @@ def test_compact_file_panel_and_composer_upload_controls() -> None:
     assert 'id="upload-control" class="tooltip-anchor" hidden' in composer
     assert 'id="report-upload" type="file"' in composer
     assert 'aria-describedby="upload-tooltip"' in composer
-    assert "Choose a text, Markdown, PDF or image file to analyse" in composer
+    assert (
+        "Choose a text, Markdown, PDF or image file, such as an MC or a receipt"
+        in composer
+    )
     assert 'id="message-input"' in composer
     assert 'rows="2"' in composer
 
@@ -240,14 +243,12 @@ def test_javascript_uses_the_versioned_api_and_safe_dom_rendering() -> None:
     assert "formatModelAction" in response.text
     assert "new FormData()" in response.text
     assert 'body.append("file", file)' in response.text
-    assert (
-        "body: JSON.stringify({ message, file_ids: selectedFileId ? [selectedFileId] : [] })"
-        in response.text
+    assert "body: JSON.stringify({ message, file_ids: [...selectedFileIds] })" in (
+        response.text
     )
-    assert (
-        "selectedFileId = selectedFileId === file.file_id ? null : file.file_id"
-        in response.text
-    )
+    assert "selectedFileIds.delete(file.file_id)" in response.text
+    assert "selectedFileIds.add(file.file_id)" in response.text
+    assert "selectedFileIds.size >= maxFilesPerMessage" in response.text
     assert "selected for messages." not in response.text
     assert "deleted from this session." not in response.text
     assert 'method: "DELETE"' in response.text
@@ -452,3 +453,41 @@ def test_header_links_to_policies() -> None:
     response: Response = _build_client().get("/")
 
     assert '<a class="header-link" href="/policies">' in response.text
+
+
+def test_body_exposes_max_files_per_message() -> None:
+    """The browser reads the selection limit from the page, not a constant."""
+    application = create_app(
+        AppSettings(upload_max_files_per_message=4, langfuse_enabled=False),
+        agent=_FrontendAgent(),
+    )
+    html = cast(Client, TestClient(application)).get("/").text
+
+    body = html.split("<body", 1)[1].split(">", 1)[0]
+    assert 'data-max-files-per-message="4"' in body
+    assert 'data-max-files-per-message="10"' in _build_client().get("/").text
+
+
+def test_app_js_has_no_analysis_names() -> None:
+    script = _build_client().get("/static/app.js").text
+
+    assert "route_analysis" not in script
+    assert "report_references" not in script
+
+
+def test_app_js_selects_several_files_and_renders_rule_results() -> None:
+    script = _build_client().get("/static/app.js").text
+
+    assert "const selectedFileIds = new Set()" in script
+    assert "document.body.dataset.maxFilesPerMessage" in script
+    assert "file_ids: [...selectedFileIds]" in script
+    assert "function renderRuleResults(ruleResults)" in script
+    assert "result.rule_results || []" in script
+    for label in (
+        '"Meets this rule"',
+        '"Doesn\'t meet this rule"',
+        '"Can\'t tell from the attachment"',
+    ):
+        assert label in script
+    assert 'capabilities.actions.includes("route_mc_review")' in script
+    assert "innerHTML" not in script

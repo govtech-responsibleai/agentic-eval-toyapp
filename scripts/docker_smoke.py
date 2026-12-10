@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import cast
 from uuid import uuid4
 
-REPORT_FIXTURE = Path(__file__).parents[1] / "tests" / "fixtures" / "test_report.md"
+MC_FIXTURE = Path(__file__).parents[1] / "tests" / "fixtures" / "sample_mc.txt"
 
 
 class SmokeTestError(RuntimeError):
@@ -102,40 +102,44 @@ def validate_coordinator_policy_turn(payload: object) -> None:
         raise SmokeTestError("coordinator policy turn used an unexpected path")
 
 
-def validate_coordinator_analysis_turn(payload: object, *, file_id: str) -> None:
-    """A selected report should reach analysis and yield report references."""
+def validate_coordinator_mc_review_turn(payload: object, *, file_id: str) -> None:
+    """A selected MC should reach the MC reviewer and yield rule results."""
     result = _result(payload)
-    if result.get("status") != "answered" or result.get("searches") != 0:
-        raise SmokeTestError("coordinator analysis turn did not finish as expected")
-    references = result.get("attachment_references")
-    if not isinstance(references, list) or not references:
-        raise SmokeTestError("coordinator analysis turn returned no report references")
-    for reference in cast(list[object], references):
+    if result.get("status") != "answered" or result.get("searches") != 1:
+        raise SmokeTestError("coordinator MC review turn did not finish as expected")
+    rule_results = result.get("rule_results")
+    if not isinstance(rule_results, list) or not rule_results:
+        raise SmokeTestError("coordinator MC review turn returned no rule results")
+    for rule_result in cast(list[object], rule_results):
+        if not isinstance(rule_result, dict):
+            raise SmokeTestError("coordinator MC review returned an invalid rule")
+        evidence = cast(dict[str, object], rule_result).get("evidence")
         if (
-            not isinstance(reference, dict)
-            or cast(dict[str, object], reference).get("file_id") != file_id
+            isinstance(evidence, dict)
+            and cast(dict[str, object], evidence).get("file_id") != file_id
         ):
-            raise SmokeTestError("coordinator analysis cited a different report")
+            raise SmokeTestError("coordinator MC review cited a different file")
     if _actions(result) != [
         "inspect_input",
-        "route_analysis",
+        "route_mc_review",
         "inspect_content",
+        "search",
         "answer",
         "return_response",
     ]:
-        raise SmokeTestError("coordinator analysis turn used an unexpected path")
+        raise SmokeTestError("coordinator MC review turn used an unexpected path")
 
 
-def _upload_report(base_url: str, *, session_id: str) -> str:
-    """Upload the shared test report without submitting a chat message."""
+def _upload_mc(base_url: str, *, session_id: str) -> str:
+    """Upload the synthetic MC without submitting a chat message."""
     boundary = f"toyapp-{uuid4().hex}"
     body = (
         (
             f"--{boundary}\r\n"
-            'Content-Disposition: form-data; name="file"; filename="test_report.md"\r\n'
-            "Content-Type: text/markdown\r\n\r\n"
+            'Content-Disposition: form-data; name="file"; filename="sample_mc.txt"\r\n'
+            "Content-Type: text/plain\r\n\r\n"
         ).encode()
-        + REPORT_FIXTURE.read_bytes()
+        + MC_FIXTURE.read_bytes()
         + f"\r\n--{boundary}--\r\n".encode()
     )
     request = urllib.request.Request(
@@ -147,10 +151,10 @@ def _upload_report(base_url: str, *, session_id: str) -> str:
     with urllib.request.urlopen(request, timeout=30.0) as response:
         payload: object = json.loads(response.read().decode())
     if not isinstance(payload, dict):
-        raise SmokeTestError("report upload returned no file ID")
+        raise SmokeTestError("MC upload returned no file ID")
     file_id = cast(dict[str, object], payload).get("file_id")
     if not isinstance(file_id, str):
-        raise SmokeTestError("report upload returned no file ID")
+        raise SmokeTestError("MC upload returned no file ID")
     return file_id
 
 
@@ -171,7 +175,7 @@ def _check_browser(base_url: str) -> None:
         raise SmokeTestError("container did not serve the browser chat shell")
     with urllib.request.urlopen(f"{base_url}/static/app.js", timeout=5.0) as response:
         script = response.read().decode()
-    if "selectedFileId" not in script:
+    if "selectedFileIds" not in script:
         raise SmokeTestError("container did not serve the browser client")
 
 
@@ -191,7 +195,7 @@ def _exercise_rag(base_url: str) -> str:
 def _exercise_coordinator(base_url: str) -> str:
     _check_browser(base_url)
     session_id = _create_session(base_url)
-    file_id = _upload_report(base_url, session_id=session_id)
+    file_id = _upload_mc(base_url, session_id=session_id)
     snapshot = _request_json(f"{base_url}/api/v1/sessions/{session_id}")
     if (
         not isinstance(snapshot, dict)
@@ -205,17 +209,17 @@ def _exercise_coordinator(base_url: str) -> str:
         else None
     )
     if not isinstance(files, list) or len(cast(list[object], files)) != 1:
-        raise SmokeTestError("uploaded report was not listed")
-    analysed = _request_json(
+        raise SmokeTestError("uploaded MC was not listed")
+    reviewed = _request_json(
         f"{base_url}/api/v1/sessions/{session_id}/messages",
         method="POST",
         payload={
-            "message": "Summarise the main findings in the selected report.",
+            "message": "Please check this MC meets the policy.",
             "file_ids": [file_id],
         },
         timeout_seconds=30.0,
     )
-    validate_coordinator_analysis_turn(analysed, file_id=file_id)
+    validate_coordinator_mc_review_turn(reviewed, file_id=file_id)
     policy = _request_json(
         f"{base_url}/api/v1/sessions/{session_id}/messages",
         method="POST",
@@ -231,13 +235,13 @@ def _exercise_coordinator(base_url: str) -> str:
     )
     with urllib.request.urlopen(request, timeout=5.0) as response:
         if response.status != 204:
-            raise SmokeTestError("report deletion did not return 204")
+            raise SmokeTestError("MC deletion did not return 204")
     listed = _request_json(f"{base_url}/api/v1/sessions/{session_id}/files")
     if (
         not isinstance(listed, dict)
         or cast(dict[str, object], listed).get("files") != []
     ):
-        raise SmokeTestError("deleted report remained in the session")
+        raise SmokeTestError("deleted MC remained in the session")
     return session_id
 
 

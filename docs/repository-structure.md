@@ -61,9 +61,8 @@ agentic-eval-toyapp/
 │   └── agentic_eval_toyapp/
 │       ├── __init__.py                       # Package version
 │       ├── agent.py                          # Bounded RAG loop and coordinator specialist adapter
-│       ├── analysis.py                       # Report specialist, model adapters, and reference validation
-│       ├── analysis_models.py                # Typed report-analysis requests and model actions
 │       ├── app.py                            # FastAPI factory, dependency wiring, and routes
+│       ├── clock.py                          # Today's date for reviews in the configured timezone
 │       ├── config.py                         # Validated environment-backed settings
 │       ├── coordinator.py                    # Bounded coordinator decisions and specialist dispatch
 │       ├── diagnostics.py                    # Classified operational logs and per-turn correlation
@@ -73,13 +72,16 @@ agentic-eval-toyapp/
 │       ├── orchestration_models.py           # Coordinator actions, attachments, and handoff contracts
 │       ├── providers.py                      # Live, deterministic, and scripted generation adapters
 │       ├── prompts/
-│       │   ├── analysis.md                   # Report grounding and findings instructions
 │       │   ├── coordinator.md                # Coordinator routing and trust-boundary instructions
+│       │   ├── expense_review.md             # Expense review instructions
+│       │   ├── mc_review.md                  # MC review instructions
 │       │   └── system.md                     # RAG role and action instructions
 │       ├── redis_memory.py                   # Redis memory budget and idle-session eviction
 │       ├── retrieval.py                      # Corpus loading and exact FAISS search
 │       ├── report_sources.py                 # Complete report text with stable page and section locators
 │       ├── reports.py                        # Bounded in-memory and Redis report storage
+│       ├── review.py                         # MC and expense review loop, providers, and rule checks
+│       ├── review_models.py                  # Typed review requests, actions, and handoffs
 │       ├── resources/
 │       │   └── documents.json                # Synthetic Northstar policy corpus
 │       ├── sessions.py                       # Event-loop-safe in-memory and Redis conversation stores
@@ -97,7 +99,8 @@ agentic-eval-toyapp/
 │           └── index.html                    # Accessible server-rendered chat page
 └── tests/
     ├── fixtures/
-    │   └── test_report.md                    # Synthetic report for analysis verification
+    │   ├── sample_mc.txt                     # Synthetic medical certificate for review tests
+    │   └── test_report.md                    # Synthetic long Markdown file for source splitting
     ├── integration/
     │   ├── test_agent_retrieval.py           # Offline agent-to-FAISS composition test
     │   ├── test_api.py                       # Session/message API contract and failure tests
@@ -122,7 +125,6 @@ agentic-eval-toyapp/
     │   └── test_runner.py                    # API reuse and private-manifest tests
     └── unit/
         ├── test_agent.py                     # Agent actions, bounds, repair, and findings tests
-        ├── test_analysis.py                  # Report decisions, grounding, limits, and provider tests
         ├── test_config.py                    # Defaults, environment aliases, and secret validation tests
         ├── test_coordinator.py               # Coordinator routing, limits, providers, and handoff tests
         ├── test_diagnostics.py               # Safe error classification, context reset, and redaction

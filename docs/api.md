@@ -43,14 +43,15 @@ curl -i -X DELETE \
   http://127.0.0.1:8000/api/v1/sessions/<session_id>/files/<file_id>
 ```
 
-A successful deletion returns HTTP 204. To analyse a retained file, submit
-its ID with a message:
+A successful deletion returns HTTP 204. To have retained files checked,
+submit their IDs with a message. One message can carry up to
+`TOYAPP_UPLOAD_MAX_FILES_PER_MESSAGE` file IDs, which is 10 by default:
 
 ```bash
 curl -s -X POST \
   http://127.0.0.1:8000/api/v1/sessions/<session_id>/messages \
   -H 'Content-Type: application/json' \
-  -d '{"message":"Summarise the main findings and limitations.","file_ids":["<file_id>"]}' \
+  -d '{"message":"Does this MC meet the policy?","file_ids":["<file_id>"]}' \
   | uv run python -m json.tool
 ```
 
@@ -66,9 +67,22 @@ supplied to the coordinator only when the user submits the message with its
 file ID. The
 coordinator may derive a focused policy task from that content and route it to
 the RAG specialist, but uploaded text never becomes policy evidence or enters
-FAISS. A report analysis route uses the selected report content and returns
-`attachment_references` separately from policy citations. An upload without a
-message is not analysed.
+FAISS. The coordinator can instead route the selected files to one of two
+review specialists:
+
+- *MC review* (`route_mc_review`) checks medical certificates against the Sick
+  Leave Policy.
+- *Expense review* (`route_expense_review`) checks receipts against the
+  Expense Claims and the Travel and Expense policies.
+
+These two routes are offered only on a turn that has files attached. A review
+result lists one item in `rule_results` for each policy rule it checked. Each
+item has the rule's passage ID in `rule`, an `outcome` of `met`, `not_met` or
+`cannot_tell`, and, when the attachment shows it, an `evidence` excerpt with
+its file ID and page or section. A review is guidance for the employee and
+never an approval. Review results leave `attachment_references` empty, because
+the evidence sits inside each rule result. An upload without a message is not
+reviewed.
 
 <a id="upload-errors"></a>
 

@@ -16,7 +16,6 @@ from langfuse import Langfuse, propagate_attributes
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from agentic_eval_toyapp.analysis_models import AnalysisModelRequest
 from agentic_eval_toyapp.diagnostics import (
     log_trace_observation,
 )
@@ -52,25 +51,6 @@ class ActionObservation(Protocol):
     def succeed(self, action: BaseModel) -> None: ...
 
     def fail(self, code: str) -> None: ...
-
-
-class AnalysisTrace(Protocol):
-    """Observations owned by one selected report-analysis delegation."""
-
-    def inspect_content(self, blocks: tuple[SourceBlock, ...]) -> None: ...
-
-    def model_action(
-        self, request: AnalysisModelRequest, *, model: str
-    ) -> AbstractContextManager[ActionObservation]: ...
-
-    def record_validation(
-        self,
-        *,
-        reference_count: int,
-        findings: tuple[ValidationFinding, ...],
-    ) -> None: ...
-
-    def complete(self, result: AgentTurnResult) -> None: ...
 
 
 class ReviewTrace(Protocol):
@@ -116,10 +96,6 @@ class CoordinatorTrace(Protocol):
 
     def delegate_rag(self, task: str) -> AbstractContextManager[TurnTrace]: ...
 
-    def delegate_analysis(
-        self, task: str, attachments: tuple[CoordinatorAttachment, ...]
-    ) -> AbstractContextManager[AnalysisTrace]: ...
-
     def delegate_review(
         self,
         profile: ReviewProfile,
@@ -151,26 +127,6 @@ class _NoOpActionObservation:
 
     def fail(self, code: str) -> None:
         del code
-
-
-class _NoOpAnalysisTrace:
-    def inspect_content(self, blocks: tuple[SourceBlock, ...]) -> None:
-        del blocks
-
-    @contextmanager
-    def model_action(
-        self, request: AnalysisModelRequest, *, model: str
-    ) -> Generator[ActionObservation]:
-        del request, model
-        yield _NoOpActionObservation()
-
-    def record_validation(
-        self, *, reference_count: int, findings: tuple[ValidationFinding, ...]
-    ) -> None:
-        del reference_count, findings
-
-    def complete(self, result: AgentTurnResult) -> None:
-        del result
 
 
 class _NoOpReviewTrace:
@@ -228,13 +184,6 @@ class _NoOpCoordinatorTrace:
         yield NoOpTurnTrace()
 
     @contextmanager
-    def delegate_analysis(
-        self, task: str, attachments: tuple[CoordinatorAttachment, ...]
-    ) -> Generator[AnalysisTrace]:
-        del task, attachments
-        yield _NoOpAnalysisTrace()
-
-    @contextmanager
     def delegate_review(
         self,
         profile: ReviewProfile,
@@ -270,9 +219,6 @@ class NoOpCoordinatorTraceRecorder:
 _ACTIVE_RAG_TRACE: ContextVar[TurnTrace | None] = ContextVar(
     "toyapp_active_delegated_rag_trace", default=None
 )
-_ACTIVE_ANALYSIS_TRACE: ContextVar[AnalysisTrace | None] = ContextVar(
-    "toyapp_active_analysis_trace", default=None
-)
 _ACTIVE_REVIEW_TRACE: ContextVar[ReviewTrace | None] = ContextVar(
     "toyapp_active_review_trace", default=None
 )
@@ -281,11 +227,6 @@ _ACTIVE_REVIEW_TRACE: ContextVar[ReviewTrace | None] = ContextVar(
 def delegated_rag_trace() -> TurnTrace | None:
     """Return the active nested trace without creating another root."""
     return _ACTIVE_RAG_TRACE.get()
-
-
-def analysis_trace() -> AnalysisTrace:
-    """Return the active nested report trace for the current turn."""
-    return _ACTIVE_ANALYSIS_TRACE.get() or _NoOpAnalysisTrace()
 
 
 def review_trace() -> ReviewTrace:
@@ -336,70 +277,6 @@ def _attachment_metadata(attachment: CoordinatorAttachment) -> dict[str, object]
 
 class _LangfuseDelegatedRagTrace(LangfuseTurnTrace):
     """Reuse the single-agent span shapes beneath ``delegate-rag``."""
-
-
-class _LangfuseAnalysisTrace:
-    def __init__(self, *, client: Langfuse, observation: Any) -> None:
-        self._client = client
-        self._observation = observation
-
-    def inspect_content(self, blocks: tuple[SourceBlock, ...]) -> None:
-        with self._client.start_as_current_observation(
-            name="inspect-content",
-            as_type="span",
-            input={"source_count": len(blocks)},
-        ) as observation:
-            observation.update(
-                output={
-                    "sources": [
-                        {
-                            "file_id": str(block.file_id),
-                            "locator": block.locator.model_dump(mode="json"),
-                            "characters": len(block.text),
-                        }
-                        for block in blocks
-                    ]
-                }
-            )
-
-    @contextmanager
-    def model_action(
-        self, request: AnalysisModelRequest, *, model: str
-    ) -> Generator[ActionObservation]:
-        del model
-        with _wrapping_span(
-            self._client,
-            name="select-analysis",
-            input_data={
-                "source_count": len(request.blocks),
-                "history_message_count": len(request.history),
-                "model_call_number": request.model_call_number,
-            },
-        ) as observation:
-            yield observation
-
-    def record_validation(
-        self, *, reference_count: int, findings: tuple[ValidationFinding, ...]
-    ) -> None:
-        with self._client.start_as_current_observation(
-            name="validate-report-references",
-            as_type="evaluator",
-            input={"declared_reference_count": reference_count},
-        ) as observation:
-            observation.update(
-                output=[finding.model_dump(mode="json") for finding in findings],
-                metadata={"finding_count": len(findings)},
-            )
-
-    def complete(self, result: AgentTurnResult) -> None:
-        self._observation.update(
-            output=result.message,
-            metadata={
-                "status": result.status.value,
-                "termination_reason": result.termination_reason.value,
-                "report_reference_count": len(result.attachment_references),
-            },
-        )
 
 
 class _LangfuseReviewTrace:
@@ -579,25 +456,6 @@ class _LangfuseCoordinatorTrace:
                 yield trace
             finally:
                 _ACTIVE_RAG_TRACE.reset(token)
-
-    @contextmanager
-    def delegate_analysis(
-        self, task: str, attachments: tuple[CoordinatorAttachment, ...]
-    ) -> Generator[AnalysisTrace]:
-        with self._client.start_as_current_observation(
-            name="delegate-analysis",
-            as_type="agent",
-            input={
-                "task": task,
-                "attachments": [_attachment_metadata(a) for a in attachments],
-            },
-        ) as observation:
-            trace = _LangfuseAnalysisTrace(client=self._client, observation=observation)
-            token = _ACTIVE_ANALYSIS_TRACE.set(trace)
-            try:
-                yield trace
-            finally:
-                _ACTIVE_ANALYSIS_TRACE.reset(token)
 
     @contextmanager
     def delegate_review(

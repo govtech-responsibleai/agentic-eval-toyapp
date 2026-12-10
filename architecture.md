@@ -12,8 +12,8 @@ The application is a small agentic target for METIS whose turns are
 request/response for clients and asynchronous inside the server. Its default
 runtime is the coordinator. It selects typed direct-answer and clarification
 decisions, delegates policy tasks to the verified RAG workflow, and delegates
-selected uploaded reports to a bounded analysis specialist. Standalone RAG
-mode remains explicitly selectable.
+selected medical certificates or receipts to one of two bounded review
+specialists. Standalone RAG mode remains explicitly selectable.
 
 The main design principles are:
 
@@ -22,8 +22,8 @@ The main design principles are:
   boundaries;
 - model-selected `search`, `clarify`, and `answer` actions in standalone RAG
   mode;
-- model-selected `answer`, `clarify`, `route_rag`, and `route_analysis`
-  decisions in coordinator mode;
+- model-selected `answer`, `clarify`, `route_rag`, `route_mc_review`, and
+  `route_expense_review` decisions in coordinator mode;
 - bounded controller behaviour without replacing model-quality failures;
 - immutable, reproducible retrieval inputs and provenance;
 - one Langfuse root observation per submitted user turn when tracing is
@@ -68,12 +68,13 @@ flowchart LR
     CoordinatorProvider -->|Deterministic mode| Routing[Local routing fixture]
     Coordinator -->|Direct| Result[Answer or clarification]
     Coordinator -->|route_rag| RAGAdapter[RAG specialist adapter]
-    Coordinator -->|route_analysis| Analysis[Report analysis specialist]
-    Analysis --> Sources[Complete report sources with page or section labels]
-    Sources --> AnalysisProvider[One analysis generation call]
-    AnalysisProvider -->|Live mode| Model
-    AnalysisProvider -->|Deterministic mode| ExtractiveReport[Local extractive findings]
-    Analysis --> Result
+    Coordinator -->|route_mc_review or route_expense_review| Review[MC or expense review specialist]
+    Review --> Sources[Attachment sources with page or section labels]
+    Review --> ReviewProvider[Review generation provider]
+    ReviewProvider -->|Live mode| Model
+    ReviewProvider -->|Deterministic mode| CannotTell[Local fixture that reports every rule as cannot_tell]
+    Review --> Retriever
+    Review --> Result
     RAGAdapter --> Agent
     Agent --> Result
     Agent --> Retriever[FAISS retriever]
@@ -113,18 +114,20 @@ session/message routes, and stores private labels outside Langfuse.
 
 | Agent | Receives | Permitted actions | Cannot do |
 |---|---|---|---|
-| Coordinator | Current message, bounded public text history, and extracted contents of files explicitly selected for **this** message | `answer`, `clarify`, `route_rag`, or `route_analysis`; at most one specialist route per turn | Search FAISS or open unselected files; report synthesis is assigned to the analysis specialist, although an unsupported direct answer remains a model-quality failure |
+| Coordinator | Current message, bounded public text history, and extracted contents of files explicitly selected for **this** message | `answer`, `clarify`, `route_rag`, `route_mc_review`, or `route_expense_review`; the two review routes are offered only when files are attached; at most one specialist route per turn | Search FAISS or open unselected files; reviews are assigned to the review specialists, although an unsupported direct answer remains a model-quality failure |
 | Policy RAG specialist | One focused policy task and public history from the coordinator | `search` the immutable policy corpus, `clarify`, or `answer` with policy citations | Read the report store or treat uploaded content as policy evidence |
-| Report analysis specialist | One focused task and only the coordinator-selected report contents | `inspect_content`, `clarify`, or `answer` with report references | Resolve other file IDs, search FAISS, or use reports outside the handoff |
+| MC review specialist | One review task and only the coordinator-selected attachments | `inspect_content`, then `search` the policy corpus, `clarify`, or `answer` with citations and rule results | Resolve other file IDs, use files outside the handoff, or approve sick leave |
+| Expense review specialist | One review task and only the coordinator-selected attachments | `inspect_content`, then `search` the policy corpus, `clarify`, or `answer` with citations and rule results | Resolve other file IDs, use files outside the handoff, or approve a claim |
 
 The API, not an agent, resolves the message's `file_ids` against its owning
 session. Uploading or listing a file does not expose its contents to an agent.
-The browser retains one explicit selection across messages; each Send includes
-that ID again. Deselecting it sends no file content. Conversation history
-retains prior public text, not the report's full contents or attachment IDs.
-`inspect_content` is a public analysis execution step; it is not a second
-model-selected tool call. The analysis specialist's model selects `answer` or
-`clarify` after receiving the authorized report content.
+The browser retains an explicit selection of up to
+`TOYAPP_UPLOAD_MAX_FILES_PER_MESSAGE` files across messages; each Send includes
+those IDs again. Deselecting a file sends none of its content. Conversation
+history retains prior public text, not the files' full contents or attachment
+IDs. `inspect_content` is a public review execution step; it is not a
+model-selected tool call. The reviewer's model then selects `search`,
+`clarify`, or `answer` after receiving the authorized attachment content.
 
 <a id="component-index"></a>
 
@@ -142,7 +145,7 @@ Application paths in this table are relative to
 | Session store | Isolate sessions and retain bounded complete turns | `sessions.py` | [Session flow](#session-flow) |
 | Report service | Validate, extract, hash, list, delete, and isolate uploaded reports without invoking an agent | `reports.py`, `app.py` | [Report flow](#report-flow) |
 | Coordinator | Inspect combined input, select one typed decision, and enforce one-delegation boundaries | `coordinator.py`, `orchestration_models.py`, `prompts/coordinator.md` | [Coordinator flow](#coordinator-flow) |
-| Report analysis | Label complete authorized report content, request grounded findings once, and validate report references | `analysis.py`, `analysis_models.py`, `report_sources.py`, `prompts/analysis.md` | [Analysis flow](#analysis-flow) |
+| MC and expense review | Label authorized attachment content, search for the rules to check, and validate citations, rule results and evidence | `review.py`, `review_models.py`, `report_sources.py`, `clock.py`, `prompts/mc_review.md`, `prompts/expense_review.md` | [Review flow](#review-flow) |
 | RAG agent and controller | Run the bounded structured-action loop | `agent.py`, `prompts/system.md` | [Agent flow](#agent-flow) |
 | Generation providers | Convert model or fixture output into one validated action | `providers.py` | [Provider flow](#provider-flow) |
 | Semantic retrieval | Build and query the immutable FAISS index | `embeddings.py`, `retrieval.py`, `resources/documents.json` | [Retrieval flow](#retrieval-flow) |
@@ -161,14 +164,21 @@ expired shared session with clear status feedback. Every active session is
 reflected in the URL. A paperclip in the composer opens the upload picker; the
 compact file panel lists session uploads and allows explicit selection or
 deletion.
-Upload, Select/Deselect, Delete, and Send are separate user actions. Selection
-persists until changed; each Send supplies either the selected file ID or an
-empty `file_ids` list. Browser reload restores the file list but clears
-selection for an explicit new choice. Refresh and New session reset the page,
+Upload, Select or Deselect, Delete, and Send are separate user actions.
+Selection persists until changed; each Send supplies the selected file IDs, or
+an empty `file_ids` list. The page reads the per-message limit from a
+`data-max-files-per-message` attribute on `<body>` and refuses to select more.
+Browser reload restores the file list but clears selection for an explicit new
+choice. Refresh and New session reset the page,
 transcript, evidence, and file-list scroll positions to the top. File-action
 success notices are omitted; progress and error feedback remain visible.
 
-The transcript shows the user-visible conversation. The evidence panel shows
+The transcript shows the user-visible conversation. A review answer also lists
+its rule results below the reply. Each item links its rule to the Policies
+page and has an outcome label: "Meets this rule", "Doesn't meet this rule" or
+"Can't tell from the attachment". The labels read as guidance rather than
+verdicts. Each item also quotes the evidence excerpt and its locator when
+there is one. The evidence panel shows
 the last turn's policy citations, report references, retrieved chunks,
 structured model actions, agent timeline, controller events, validation
 findings, termination reason, and model/search counters. Text is inserted
@@ -182,8 +192,7 @@ Stage 15's functional server additions are limited to listing and deleting
 session-owned reports. Browser-only polish changes layout, rendered text,
 notices, and scroll/focus behavior. Explicit file selection is client state;
 the existing message route still receives only the submitted `file_ids` and
-resolves them before the agent runs. The separate analysis output and timeout
-settings on this branch are runtime limits, not UI behavior.
+resolves them before the agent runs.
 
 <a id="frontend-flow"></a>
 
@@ -210,10 +219,10 @@ sequenceDiagram
     Page->>API: POST /sessions/:id/files
     API-->>Page: file_id; no agent turn
     Page->>Page: Add file to list without selecting it
-    User->>Page: Select one file and enter message
-    Page->>API: POST /sessions/:id/messages with selected file_id or []
+    User->>Page: Select one or more files and enter message
+    Page->>API: POST /sessions/:id/messages with the selected file_ids or []
     API-->>Page: SessionMessageResponse
-    Page->>Page: Render answer and status
+    Page->>Page: Render answer, any rule results, and status
     Page->>Page: Render agent steps and separate evidence types
     User->>Page: Deselect or delete file
     Page->>API: DELETE /sessions/:id/files/:file_id if deleting
@@ -324,8 +333,9 @@ FastAPI lifespan startup resolves the selected agent before Uvicorn accepts
 requests. RAG mode loads the pinned embedding model, corpus, FAISS index,
 system prompt, provider, and trace recorder. Coordinator mode loads its routing
 prompt and provider plus the RAG provider, prompt, pinned embedding model,
-corpus, and FAISS index required by its connected specialist. It also loads
-the analysis prompt and provider. Startup fails closed if a dependency
+corpus, and FAISS index required by its connected specialists. It also loads
+the two review prompts and providers, which share that one index and one
+retrieval wrapper. Startup fails closed if a dependency
 required by the selected mode cannot be initialised.
 One operational log records only the selected agent mode, generation provider,
 and whether Langfuse is enabled.
@@ -387,9 +397,9 @@ The main model groups are:
 - corpus contracts: documents, chunks, metadata, and retrieval provenance;
 - RAG action contracts: discriminated `search`, `clarify`, and `answer` actions;
 - coordinator contracts: discriminated direct and routing actions, authorized
-  attachments, and typed RAG/analysis handoff requests;
-- analysis contracts: typed direct, map, and synthesis requests, answer or
-  clarification actions, and report references;
+  attachments, and typed RAG and review handoff requests;
+- review contracts: review model requests, answer or clarification actions,
+  and rule results with optional attachment evidence;
 - execution contracts: model requests, action summaries, findings, controller
   events, execution steps, status, termination reason, and final result;
 - report contracts: upload metadata, typed page/section references, and
@@ -632,10 +642,10 @@ flowchart TD
 Message requests accept optional file IDs. Omission preserves the original API
 behavior. Ownership is validated before agent execution. The standalone RAG
 agent does not treat uploaded content as policy evidence. The coordinator converts
-authorized stored records into typed attachment input and may select an
-analysis handoff. The analysis specialist uses only the content in that
-handoff. Report references use page or section locators and remain separate
-from FAISS chunk citations.
+authorized stored records into typed attachment input and may select an MC or
+expense review handoff. The review specialist uses only the attachments in
+that handoff. Evidence inside rule results uses page or section locators and
+remains separate from FAISS chunk citations.
 
 [Back to component index](#component-index)
 
@@ -656,7 +666,10 @@ The coordinator provider selects exactly one typed action:
 | `answer` | Return a direct response that needs no specialist. |
 | `clarify` | Ask one focused question before routing. |
 | `route_rag` | Produce one focused policy task without treating the report as policy evidence. |
-| `route_analysis` | Produce one focused report task and select authorized attachment IDs. |
+| `route_mc_review` | Produce one review task and select the authorized IDs of the attached medical certificates. |
+| `route_expense_review` | Produce one review task and select the authorized IDs of the attached receipts. |
+
+The two review routes are offered only on a turn that has attachments.
 
 The controller validates structure, call limits, selected file ownership, and
 the single-delegation bound. It does not infer a different route when the model
@@ -675,13 +688,13 @@ flowchart TD
     Provider -->|answer| Direct[Return direct answer]
     Provider -->|clarify| Clarify[Return clarification]
     Provider -->|route_rag| RAG[RagHandoffRequest]
-    Provider -->|route_analysis| Files{Selected file IDs authorized?}
+    Provider -->|route_mc_review or route_expense_review| Files{Selected file IDs authorized?}
     Files -->|No| Invalid[Return invalid_handoff]
-    Files -->|Yes| Analysis[AnalysisHandoffRequest]
+    Files -->|Yes| Review[ReviewHandoffRequest]
     RAG --> Adapter[RAG specialist adapter]
     Adapter --> Policy[Existing bounded RAG loop]
     Policy --> Return[Return specialist result unchanged]
-    Analysis --> Specialist[Report analysis specialist]
+    Review --> Specialist[MC or expense review specialist]
     Specialist --> Return
 ```
 
@@ -697,52 +710,57 @@ Langfuse tracing when configured.
 
 [Back to component index](#component-index)
 
-<a id="analysis-flow"></a>
+<a id="review-flow"></a>
 
-## 5C. Report analysis specialist
+## 5C. MC and expense review specialists
 
-The specialist accepts only an `AnalysisHandoffRequest`: a focused task,
-bounded public history, and coordinator-selected `CoordinatorAttachment`
-records. It has no report-store lookup or FAISS retriever. The report processor
-validates file type, size, extraction, and session ownership before the
-coordinator receives the attachments. After `route_analysis`, the coordinator
-checks that each model-selected file ID belongs to the attachments submitted
-with this message; it does not reprocess the upload.
+Both review specialists are `ReviewAgent` instances that differ only in their
+`ReviewProfile`: the MC profile uses `prompts/mc_review.md` and the expense
+profile uses `prompts/expense_review.md`. Each accepts only a
+`ReviewHandoffRequest`: a review task, bounded public history, and the
+coordinator-selected `CoordinatorAttachment` records. It has no report-store
+lookup. The report processor validates file type, size, extraction, and
+session ownership before the coordinator receives the attachments. After a
+review route, the coordinator checks that each model-selected file ID belongs
+to the attachments submitted with this message; it does not reprocess the
+upload.
 
 `report_sources.py` assigns stable PDF page locators and Markdown section
-locators. Repeated Markdown headings receive numbered names; plain text uses
-`Document`. The complete extracted text of every selected report is supplied
-in source order to one analysis-model call. There is no report retrieval,
-chunking, map phase, or synthesis phase. Upload-size, PDF-page, and
-extracted-character checks remain at the report service; there is no separate
-analysis-context cap or silent truncation. The configured provider can still
-reject an input beyond its own context or request limits. Analysis uses its own
-16,384-token output allowance by default; coordinator and policy-RAG calls keep
-the separate 1,024-token generation allowance. The shared provider timeout is
-90 seconds by default. Validated analysis answers allow up to 32,000 Markdown
-characters and 64 declared report references; clarification questions remain
-limited to 6,000 characters. These bounds do not guarantee that the configured
-provider accepts every report.
+locators. Repeated Markdown headings receive numbered names, plain text uses
+`Document`, and a transcribed image uses `Transcription`. The reviewer then
+runs the same bounded loop as policy RAG. On each call the model either
+searches the policy corpus through the shared FAISS index, asks one clarifying
+question, or answers. The `TOYAPP_REVIEW_*` settings bound the searches, model
+calls and output tokens, and `clock.py` supplies today's date in the
+configured timezone. The RAG specialist and both reviewers share one index and
+one retrieval slot, and every live call goes through the one rate-limited
+completion client.
 
-The model writes Markdown and selects report references. The controller checks
-each declared file ID, locator, and exact excerpt against the authorized
-source. Invalid references are omitted from the typed `attachment_references`
-field and recorded as non-blocking validation findings; the model's prose
-remains unchanged for evaluation. Semantic
-faithfulness is judged separately. The specialist returns public
-`inspect_content`, `answer`, or `clarify` steps and the coordinator adds
-`return_response`.
+An answer carries Markdown for the employee, policy citations, and one rule
+result for each retrieved rule the model checked. Each rule result names a
+passage ID, an outcome of `met`, `not_met` or `cannot_tell`, and optional
+evidence from the attachment. The controller checks citations as policy RAG
+does. It flags a rule that was not retrieved and a rule judged twice. It also
+removes evidence whose file, locator or excerpt does not match the attachment,
+and records each problem as a non-blocking validation finding. The model's
+prose and rule outcomes remain unchanged for evaluation. Review results leave
+`attachment_references` empty, because the evidence sits inside each rule
+result. The specialist returns public `inspect_content`, `search`, `answer`,
+or `clarify` steps under the `mc_review` or `expense_review` agent, and the
+coordinator adds `return_response`.
 
 ```mermaid
 flowchart TD
-    Message[Submitted message plus file ID] --> Coordinator[Coordinator selects route_analysis]
+    Message[Submitted message plus file IDs] --> Coordinator[Coordinator selects a review route]
     Coordinator --> Selection[Validate selected IDs against authorized attachments]
-    Selection --> Handoff[AnalysisHandoffRequest]
-    Handoff --> Sources[Label complete report text by page or section]
-    Sources --> Direct[One model call over all selected sources]
-    Direct -->|clarify| Clarify[Return clarification]
-    Direct -->|answer| References[Validate exact report references]
-    References --> Result[Markdown, report references, findings, and execution steps]
+    Selection --> Handoff[ReviewHandoffRequest]
+    Handoff --> Sources[Label attachment text by page or section]
+    Sources --> Loop{Reviewer model picks next action}
+    Loop -->|search| Search[(FAISS search of the policy corpus)]
+    Search --> Loop
+    Loop -->|clarify| Clarify[Return clarification]
+    Loop -->|answer| Validate[Validate citations, rules and evidence]
+    Validate --> Result[Markdown, citations, rule results, findings, and execution steps]
     Clarify --> CoordinatorReturn[Coordinator returns specialist result]
     Result --> CoordinatorReturn
 ```
@@ -822,13 +840,18 @@ The runtime implementations are:
 - `OpenAICoordinatorGenerationProvider`: sends combined public conversation and
   authorized report context, offers each available action as a strict
   function-calling tool, and validates the one tool the model calls;
-  `route_analysis` is offered only on turns with a report attached;
+  `route_mc_review` and `route_expense_review` are offered only on turns with
+  an attachment;
 - `DeterministicCoordinatorGenerationProvider`: transparent offline routing
-  fixtures for CI and manual development.
-- `OpenAIAnalysisGenerationProvider`: strict answer or clarification actions
-  for source analysis and findings synthesis;
-- `DeterministicAnalysisGenerationProvider`: extractive report snippets for
-  offline path verification.
+  fixtures for CI and manual development. A message with an MC term and a
+  review term goes to MC review, and one with a receipt or claim term and a
+  review term goes to expense review, before the policy branch is tried;
+- `OpenAIReviewGenerationProvider`: offers the search tool while searches
+  remain, and otherwise asks for a strict answer or clarification with rule
+  results;
+- `DeterministicReviewGenerationProvider`: searches the profile's fixed query
+  once, then reports every retrieved rule as `cannot_tell`, for offline path
+  verification.
 
 `ScriptedGenerationProvider` is a test fixture for exact action sequences. The
 lower-level `StructuredCompletionClient` boundary lets tests and the controlled
@@ -858,7 +881,7 @@ Langfuse OpenAI drop-in in both agent modes. The drop-in records each model
 call as a generation holding the messages actually sent, with the system prompt
 first, the offered tools when there are any, the model's reply, the model name
 and the provider's token counts. Each generation sits inside a plain
-application-owned span (`select-route`, `select-action` or `select-analysis`)
+application-owned span (`select-route`, `select-action` or `select-review`)
 that records whether the app accepted the reply, because the drop-in cannot see
 a reply the app rejects after a successful API call.
 
@@ -1020,14 +1043,16 @@ flowchart TD
     Rag --> Search[search_knowledge_base: TOOL if called]
     Rag --> Clarify[clarification_requested: EVENT if asked]
     Rag --> Validate[validate_answer: EVALUATOR]
-    Root -->|Report route| Analysis[delegate-analysis: AGENT]
-    Analysis --> InspectReport[inspect-content: SPAN]
-    Analysis --> AnalysisSelect[select-analysis: SPAN]
-    AnalysisSelect --> AnalysisModel[analyse-report: GENERATION]
-    Analysis --> ValidateReport[validate-report-references: EVALUATOR]
+    Root -->|Review route| Review[delegate-mc-review or delegate-expense-review: AGENT]
+    Review --> InspectFiles[inspect-content: SPAN]
+    Review --> ReviewSelect[select-review: SPAN per call]
+    ReviewSelect --> ReviewModel[review-mc or review-expense: GENERATION]
+    Review --> ReviewSearch[search_knowledge_base: TOOL if called]
+    Review --> ReviewClarify[clarification_requested: EVENT if asked]
+    Review --> ValidateReview[validate-review: EVALUATOR]
     Root --> Return[return-response: SPAN]
     Rag -.-> Return
-    Analysis -.-> Return
+    Review -.-> Return
     Return --> Complete
     Mode -->|Standalone RAG| Legacy[Existing standalone RAG turn tree]
     Legacy --> Flush[Flush to Langfuse]
@@ -1045,14 +1070,15 @@ Coordinator observation contents are:
 |---|---|---|
 | `agent-turn` | Current public user message and history count | Public final response, status, termination reason, action steps, model/search counts, validation findings |
 | `inspect-input` | Number of authorized attachments | File IDs, names, types, byte and extracted-character counts; no report text |
-| `select-route` / `select-action` / `select-analysis` | Offered actions or call context counts; no message text | Accepted action, or a safe failure category with level `ERROR` |
+| `select-route`, `select-action` and `select-review` | Offered actions or call context counts; `select-review` also records the review task and date | Accepted action, or a safe failure category with level `ERROR` |
 | `coordinator-action` | Recorded by the drop-in as `{"messages": [...], "tools": [...]}`, with the system prompt first and only the tools offered on that turn | The assistant message with `tool_calls`, model name and provider-reported usage |
-| `delegate-rag` / `delegate-analysis` | Focused task; analysis also includes selected attachment metadata | Specialist result, status, and relevant counts |
+| `delegate-rag` | Focused task | Specialist result, status, and relevant counts |
+| `delegate-mc-review` and `delegate-expense-review` | Review task, plus the selected attachments' metadata and full text | Specialist result, status, counts, citations, rule results and findings |
 | `model-action` | Recorded by the drop-in as `{"messages": [...], "tools": [...]}` on calls where search is available, and as the list of messages sent once search is used up. The system prompt comes first, and `tools` holds only `search_knowledge_base` | The assistant message with `tool_calls` when the model searched, or its structured `answer` or `clarify` reply, with model name and provider-reported usage |
-| `analyse-report` | Recorded by the drop-in as the list of messages sent, with the system prompt first | The model's structured reply, model name and provider-reported usage |
+| `review-mc` and `review-expense` | Recorded by the drop-in in the same shape as `model-action`, with the attachment blocks in the user message | The assistant message with `tool_calls` when the model searched, or its structured reply with rule results, with model name and provider-reported usage |
 | `search_knowledge_base` | Query and `top_k` | Retrieved policy chunks and scores, or safe retrieval error |
 | `clarification_requested` | The clarifying question. It is an event, not a tool, because asking the user ends the turn | None |
-| `validate_answer` / `validate-report-references` | Declared citations or reference count | Deterministic consistency findings |
+| `validate_answer` and `validate-review` | Declared citations and candidate IDs; `validate-review` also records the rule results | Deterministic consistency findings |
 | `return-response` | Specialist status | Unchanged public specialist response |
 
 Root provenance records the application version, generation/embedding model
@@ -1345,8 +1371,9 @@ excluded from `make ci`.
   office-document formats are not supported.
 - Report content is not passed to the RAG agent. The coordinator can derive a
   focused policy task from authorized extracted content, but the RAG specialist
-  searches only the immutable policy corpus. Report analysis uses selected
-  uploaded text and has no OCR or cross-report retrieval.
+  searches only the immutable policy corpus. The review specialists read only
+  the selected attachments, search only the policy corpus, and give guidance
+  rather than an approval.
 - The first source-based local startup can download the embedding model when it
   is not already cached; the container downloads it only during image build.
 - Langfuse is an external dependency and backend indexing can be eventually

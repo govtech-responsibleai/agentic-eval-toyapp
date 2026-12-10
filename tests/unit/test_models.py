@@ -570,7 +570,15 @@ def test_rule_result_contract_and_review_vocabulary() -> None:
     assert ValidationFindingCode.DUPLICATE_RULE_RESULT.value == "duplicate_rule_result"
     assert ExecutionAgent.MC_REVIEW.value == "mc_review"
     assert ExecutionAgent.EXPENSE_REVIEW.value == "expense_review"
-    assert ExecutionAgent.ANALYSIS.value == "analysis"
+    assert [agent.value for agent in ExecutionAgent] == [
+        "coordinator",
+        "rag",
+        "mc_review",
+        "expense_review",
+    ]
+    assert ExecutionAction.ROUTE_MC_REVIEW.value == "route_mc_review"
+    assert ExecutionAction.ROUTE_EXPENSE_REVIEW.value == "route_expense_review"
+    assert "route_analysis" not in {action.value for action in ExecutionAction}
 
     rule = RuleResult(rule=" SICK-001#5 ", outcome=RuleOutcome.MET)
     assert rule.rule == "SICK-001#5"

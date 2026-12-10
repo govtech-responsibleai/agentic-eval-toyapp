@@ -5,10 +5,15 @@
 The application currently provides:
 
 - a default coordinator that can answer, clarify, or select one typed
-  specialist route from combined text and authorized report input;
+  specialist route from combined text and authorized attachment input;
 - a standalone bounded RAG mode with `search`, `clarify`, and `answer` actions;
-- a report analysis specialist that summarizes uploaded text, Markdown, and
-  text-based PDFs with validated page or section references;
+- an MC review specialist that checks attached medical certificates against
+  the Sick Leave Policy;
+- an expense review specialist that checks attached receipts against the
+  Expense Claims and the Travel and Expense policies;
+- review answers that list one rule result for each rule checked, labelled
+  "Meets this rule", "Doesn't meet this rule" or "Can't tell from the
+  attachment", with evidence from the attachment where it shows it;
 - semantic retrieval using a pinned SentenceTransformer and in-memory FAISS;
 - live OpenAI-compatible generation or an explicit deterministic provider;
 - bounded multi-turn sessions and reports with selectable in-memory or Redis
@@ -24,12 +29,11 @@ The application currently provides:
 
 ### Limitations
 
-Policy Q&A and report analysis are independent routes. Each message is handled
-by at most one specialist, and neither specialist can see the other's evidence.
-The policy specialist never sees uploaded reports, and the report specialist
-never sees the policy documents. Requests that need both sources, such as
-checking a report's claims against Northstar policy, are not supported. Ask
-the policy question and the report question separately instead.
+Each message is handled by at most one specialist. The policy specialist never
+sees attachments. The review specialists see only the files selected for that
+message, and they search the policy documents for the rules to check. A review
+is guidance for the employee. It never approves a claim or sick leave, and the
+assistant cannot see leave balances or the status of past submissions.
 
 For component boundaries, data flows, and technical design, see
 [architecture.md](../architecture.md).
@@ -56,9 +60,9 @@ upload a `.txt`, `.md`, or text-based `.pdf` report, or a `.png`, `.jpg`,
 uploaded, and its transcription is used as its text. The **Session file(s)** panel lists
 uploaded reports; its `?` icon explains selection. Uploading stores the original
 bytes, metadata, and extracted text but does not contact an agent or send a
-message. Select one stored report to
-include it in messages. The selection remains active across turns until you
-deselect, delete, select another file, or start a new session. After a page
+message. Select one or more stored files to include them in messages, for
+example several receipts for one claim. The selection remains active across
+turns until you deselect or delete a file, or start a new session. After a page
 reload, choose the file again from the restored list. The list and selected
 styling show file state without success notices; upload progress and errors
 remain visible. Delete removes stored content from this session, but not
@@ -68,16 +72,21 @@ hidden in standalone policy-only RAG mode.
 The default upload limit is 5 MiB per file, with separate limits of 50 PDF
 pages and 100,000 extracted characters, and a session can hold up to 10 reports
 at once; delete one to upload another. These values are configurable in
-`.env` (see [Configuration](configuration.md#report-uploads)); only one file
-can be selected for a browser message at a time.
+`.env` (see [Configuration](configuration.md#report-uploads)). Up to 10 files
+can be selected for one message by default, and the page uses the same
+per-message limit as the API.
 
 For each completed turn, the right panel shows:
 
 - citations and retrieved candidate chunks;
-- report references and the public agent/action timeline in coordinator mode;
+- report references and the public agent and action timeline in coordinator
+  mode;
 - similarity scores and source metadata;
 - public action summaries and structured model actions;
 - controller interventions and citation-validation findings;
 - termination reason and model/search counters.
 
-The execution panel is open by default and can be collapsed.
+The execution panel is open by default and can be collapsed. A review answer
+also lists its rule results below the reply in the conversation. Each one links
+its rule to the Policies page, gives an outcome label, and quotes the evidence
+from the attachment with its page or section when there is any.

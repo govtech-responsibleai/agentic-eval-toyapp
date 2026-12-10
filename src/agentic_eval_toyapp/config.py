@@ -78,7 +78,6 @@ class AppSettings(BaseSettings):
     agent_max_searches: int = Field(default=2, ge=1)
     agent_mode: AgentMode = AgentMode.COORDINATOR
     coordinator_max_model_calls: int = Field(default=2, ge=1, le=4)
-    analysis_max_output_tokens: int = Field(default=16_384, ge=1, le=16_384)
     transcription_max_output_tokens: int = Field(default=2_048, ge=256, le=8_192)
     review_max_searches: int = Field(default=2, ge=1, le=3)
     review_max_model_calls: int = Field(default=4, ge=2, le=5)
@@ -146,7 +145,7 @@ class AppSettings(BaseSettings):
         ge=1,
         le=1_000_000,
     )
-    upload_max_files_per_message: int = Field(default=1, ge=1, le=10)
+    upload_max_files_per_message: int = Field(default=10, ge=1, le=10)
     upload_max_reports_per_session: int = Field(default=10, ge=1, le=100)
     report_load_concurrency: int = Field(default=4, ge=1)
     max_pending_turns: int = Field(default=128, ge=1)

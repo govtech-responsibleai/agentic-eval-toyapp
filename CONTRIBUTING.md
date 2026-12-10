@@ -51,7 +51,7 @@ agentic-eval-toyapp/
 ```
 
 The default coordinator can answer or clarify directly and can delegate to a
-policy RAG specialist or a selected-report analysis specialist. Sessions and
+policy RAG specialist, an MC review specialist or an expense review specialist. Sessions and
 reports are bounded and process-local. See [architecture.md](architecture.md)
 for the full specification and trust boundaries.
 

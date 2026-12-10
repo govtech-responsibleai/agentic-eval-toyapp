@@ -118,7 +118,7 @@ def test_log_context_correlates_a_turn_then_resets_without_leaking_text(
         with diagnostic_context(session_id, turn=True) as context:
             log_failure(
                 event="provider_call",
-                agent="analysis",
+                agent="review-mc",
                 operation="generate_action",
                 code="timeout",
                 model="platform-model",
@@ -137,7 +137,7 @@ def test_log_context_correlates_a_turn_then_resets_without_leaking_text(
     first, second = caplog.records
     assert str(session_id) in first.message
     assert context.turn_id in first.message
-    assert "agent=analysis" in first.message
+    assert "agent=review-mc" in first.message
     assert "attempt=2" in first.message
     assert "max_tokens=1024" in first.message
     assert "elapsed_ms=1200" in first.message

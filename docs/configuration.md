@@ -69,8 +69,11 @@ upload, and service settings.
 
 ## Report uploads
 
-In the default coordinator mode, users can upload reports into a session and
-attach one to a message for the report-analysis specialist. Only these types
+In the default coordinator mode, users can upload files into a session and
+attach up to `TOYAPP_UPLOAD_MAX_FILES_PER_MESSAGE` of them to one message, for
+example an MC for the MC review specialist or several receipts for the expense
+review specialist. The browser uses the same limit when files are selected.
+Only these types
 are accepted, and the file extension and declared media type must agree:
 
 | Extension | Accepted media types | Additional conditions |
@@ -117,7 +120,7 @@ text.
 | `TOYAPP_UPLOAD_MAX_PDF_PAGES` | `50` | 1 to 1000 | `413 attachment_too_large` |
 | `TOYAPP_UPLOAD_MAX_EXTRACTED_CHARACTERS` | `100000` | 1 to 1000000 | `413 attachment_too_large` |
 | `TOYAPP_UPLOAD_MAX_REPORTS_PER_SESSION` | `10` | 1 to 100 | `409 attachment_capacity_reached` |
-| `TOYAPP_UPLOAD_MAX_FILES_PER_MESSAGE` | `1` | 1 to 10 | `422 too_many_attachments` |
+| `TOYAPP_UPLOAD_MAX_FILES_PER_MESSAGE` | `10` | 1 to 10 | `422 too_many_attachments` |
 
 Deleting a report frees its place in the per-session count. Demo sessions are
 read-only and refuse uploads with `409 session_read_only`. See

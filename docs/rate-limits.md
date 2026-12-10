@@ -17,16 +17,23 @@ against `TOYAPP_GENERATION_TIMEOUT_SECONDS`, and the OpenAI client keeps
 is no token limiter. `server_busy` and `agent_unavailable` are both `503`;
 tell them apart by the `code` field.
 
-A turn makes several model calls: a policy question about three (coordinator,
-RAG search step, RAG answer step) and a report analysis two.
+A turn makes several model calls. A policy question makes about three: the
+coordinator, the RAG search step and the RAG answer step. An MC or receipt
+review also makes about three: the coordinator, the review search step and the
+review answer step. With the defaults, a review turn makes at most six calls:
+two coordinator calls (`TOYAPP_COORDINATOR_MAX_MODEL_CALLS=2`) and four review
+calls (`TOYAPP_REVIEW_MAX_MODEL_CALLS=4`), which happens when the reviewer
+searches twice or repairs a reply.
 
 | Traffic | Binding limit | Turns per minute at 200 RPM / 2M TPM |
 |---|---|---|
 | Policy question | requests | about 60 |
-| Report analysis, small file | requests | up to 90 |
-| Report analysis, PDF at the size cap | tokens | about 24 |
+| MC or receipt review, small files | requests | about 60 |
+| Review of a PDF at the size cap | tokens | not measured |
 
-Token figures are estimates at 4 characters per token, not measurements.
+Request figures assume three calls per turn. The coordinator and every review
+call carry the full text of the attached files, so a review of a large PDF can
+be bound by tokens instead. That case has not been measured.
 
 ## Tuning
 
@@ -44,9 +51,9 @@ Use this when the key's limits change.
    `1.5 x (request rate per second) x (mean call latency in seconds)`. This is
    Little's law with 50% headroom. Get the latency from Langfuse generation
    durations, or time a few turns serially and divide by `model_calls` in each
-   response. Report analysis carries a much larger prompt and can run tens of
-   seconds, so a 30-second call needs ten times the slots of a 3-second call;
-   its latency has not been measured. Too low shows as a low call rate with the
+   response. A review of large attachments carries a much larger prompt and can
+   run for longer, so a 30-second call needs ten times the slots of a 3-second
+   call; its latency has not been measured. Too low shows as a low call rate with the
    provider idle; too high is harmless while pacing is correct.
 4. **Admission cap.** Set `TOYAPP_MAX_PENDING_TURNS` to about
    `(request rate per minute / calls per turn) x acceptable wait in minutes`.

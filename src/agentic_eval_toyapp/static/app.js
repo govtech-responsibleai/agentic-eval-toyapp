@@ -54,7 +54,10 @@ const readOnlyBanner = document.querySelector("#read-only-banner");
 let sessionId = null;
 let requestInProgress = false;
 let fileOperationInProgress = false;
-let selectedFileId = null;
+// The server sets the limit on <body>, so the browser and the message API
+// always agree on how many files one message may carry.
+const maxFilesPerMessage = Number(document.body.dataset.maxFilesPerMessage) || 1;
+const selectedFileIds = new Set();
 let sessionFiles = [];
 let isReadOnly = false;
 
@@ -228,7 +231,8 @@ function renderFiles() {
   }
   for (const file of sessionFiles) {
     const item = document.createElement("li");
-    item.className = `uploaded-file${selectedFileId === file.file_id ? " is-selected" : ""}`;
+    const isSelected = selectedFileIds.has(file.file_id);
+    item.className = `uploaded-file${isSelected ? " is-selected" : ""}`;
     const description = document.createElement("div");
     description.className = "uploaded-file-description";
     description.append(createTextElement("strong", file.filename));
@@ -240,14 +244,21 @@ function renderFiles() {
     controls.className = "uploaded-file-controls";
     const select = createTextElement(
       "button",
-      selectedFileId === file.file_id ? "Deselect" : "Select",
+      isSelected ? "Deselect" : "Select",
       "file-action",
     );
     select.type = "button";
     select.setAttribute("aria-label", `${select.textContent} ${file.filename} for messages`);
-    select.setAttribute("aria-pressed", String(selectedFileId === file.file_id));
+    select.setAttribute("aria-pressed", String(isSelected));
     select.addEventListener("click", () => {
-      selectedFileId = selectedFileId === file.file_id ? null : file.file_id;
+      if (selectedFileIds.has(file.file_id)) {
+        selectedFileIds.delete(file.file_id);
+      } else if (selectedFileIds.size >= maxFilesPerMessage) {
+        setUploadStatus(`You can select up to ${maxFilesPerMessage} files for one message.`, true);
+        return;
+      } else {
+        selectedFileIds.add(file.file_id);
+      }
       setUploadStatus("");
       renderFiles();
     });
@@ -273,8 +284,10 @@ async function loadFiles() {
     throw error;
   }
   sessionFiles = response.files;
-  if (selectedFileId && !sessionFiles.some((file) => file.file_id === selectedFileId)) {
-    selectedFileId = null;
+  for (const fileId of [...selectedFileIds]) {
+    if (!sessionFiles.some((file) => file.file_id === fileId)) {
+      selectedFileIds.delete(fileId);
+    }
   }
   renderFiles();
 }
@@ -324,9 +337,7 @@ async function deleteFile(file) {
       method: "DELETE",
     });
     sessionFiles = sessionFiles.filter((item) => item.file_id !== file.file_id);
-    if (selectedFileId === file.file_id) {
-      selectedFileId = null;
-    }
+    selectedFileIds.delete(file.file_id);
     setUploadStatus("");
     renderFiles();
   } catch (error) {
@@ -398,7 +409,14 @@ function renderResponseText(container, text) {
   container.append(fragment);
 }
 
-function appendMessage(role, text, status = "", filename = "", shouldScroll = true) {
+function appendMessage(
+  role,
+  text,
+  status = "",
+  filename = "",
+  shouldScroll = true,
+  ruleResults = [],
+) {
   removeWelcome();
   const item = document.createElement("li");
   item.className = `message message-${role}`;
@@ -417,6 +435,9 @@ function appendMessage(role, text, status = "", filename = "", shouldScroll = tr
   body.className = "message-body";
   if (role === "assistant") {
     renderResponseText(body, text);
+    if (ruleResults.length > 0) {
+      body.append(renderRuleResults(ruleResults));
+    }
   } else {
     body.append(createTextElement("p", text));
     if (filename) {
@@ -522,6 +543,53 @@ function policyHref(chunkId) {
   return `/policies#${chunkId.replace("#", "-")}`;
 }
 
+// The labels read as guidance for the employee, because a review is never an
+// approval of a claim or of sick leave.
+const ruleOutcomeLabels = {
+  met: "Meets this rule",
+  not_met: "Doesn't meet this rule",
+  cannot_tell: "Can't tell from the attachment",
+};
+
+function formatLocator(locator) {
+  return locator.kind === "page" ? `page ${locator.page_number}` : `section ${locator.section}`;
+}
+
+function renderRuleResults(ruleResults) {
+  const list = document.createElement("ul");
+  list.className = "rule-results";
+  list.setAttribute("aria-label", "Rule results");
+  for (const result of ruleResults) {
+    const item = document.createElement("li");
+    item.className = `rule-result rule-${result.outcome.replaceAll("_", "-")}`;
+    const header = document.createElement("div");
+    header.className = "rule-result-header";
+    const rule = createTextElement("a", result.rule, "rule-id");
+    rule.href = policyHref(result.rule);
+    rule.setAttribute("aria-label", `Open ${result.rule} on the Policies page`);
+    const label = ruleOutcomeLabels[result.outcome] ?? result.outcome.replaceAll("_", " ");
+    header.append(rule, createTextElement("span", label, "rule-outcome"));
+    item.append(header);
+    if (result.evidence) {
+      const filename = sessionFiles.find((file) => file.file_id === result.evidence.file_id)?.filename
+        ?? result.evidence.file_id;
+      const evidence = document.createElement("blockquote");
+      evidence.className = "rule-evidence";
+      evidence.append(createTextElement("p", result.evidence.excerpt));
+      evidence.append(
+        createTextElement(
+          "p",
+          `${filename} · ${formatLocator(result.evidence.locator)}`,
+          "rule-evidence-locator",
+        ),
+      );
+      item.append(evidence);
+    }
+    list.append(item);
+  }
+  return list;
+}
+
 function renderCitations(values, sourceIds) {
   citations.replaceChildren();
   if (values.length === 0) {
@@ -579,10 +647,7 @@ function renderTurnDetails(result) {
     (result.attachment_references || []).map((reference) => {
       const filename = sessionFiles.find((file) => file.file_id === reference.file_id)?.filename
         ?? reference.file_id;
-      const locator = reference.locator.kind === "page"
-        ? `page ${reference.locator.page_number}`
-        : `section ${reference.locator.section}`;
-      return `${filename} · ${locator}: ${reference.excerpt}`;
+      return `${filename} · ${formatLocator(reference.locator)}: ${reference.excerpt}`;
     }),
     "No report references returned.",
   );
@@ -668,7 +733,7 @@ async function createSession(resumeId = null, replaceUrl = false, notice = "") {
   setStatus(resumeId === null ? "Creating a new session…" : "Loading session…");
   sessionId = null;
   isReadOnly = false;
-  selectedFileId = null;
+  selectedFileIds.clear();
   sessionFiles = [];
   filesPanel.hidden = true;
   renderFiles();
@@ -703,7 +768,7 @@ async function createSession(resumeId = null, replaceUrl = false, notice = "") {
     }
     try {
       const capabilities = await apiRequest("/capabilities");
-      filesPanel.hidden = !capabilities.actions.includes("route_analysis");
+      filesPanel.hidden = !capabilities.actions.includes("route_mc_review");
       if (!filesPanel.hidden) {
         await loadFiles();
       }
@@ -730,8 +795,8 @@ async function submitMessage(event) {
     return;
   }
 
-  const attachedFile = sessionFiles.find((file) => file.file_id === selectedFileId);
-  appendMessage("user", message, "", attachedFile?.filename ?? "");
+  const attachedFiles = sessionFiles.filter((file) => selectedFileIds.has(file.file_id));
+  appendMessage("user", message, "", attachedFiles.map((file) => file.filename).join(", "));
   messageInput.value = "";
   setBusy(true);
   setStatus("Reviewing your message and preparing a response…");
@@ -739,10 +804,17 @@ async function submitMessage(event) {
   try {
     const response = await apiRequest(`/sessions/${sessionId}/messages`, {
       method: "POST",
-      body: JSON.stringify({ message, file_ids: selectedFileId ? [selectedFileId] : [] }),
+      body: JSON.stringify({ message, file_ids: [...selectedFileIds] }),
     });
     workingIndicator.remove();
-    appendMessage("assistant", response.result.message, resultStatusLabel(response.result));
+    appendMessage(
+      "assistant",
+      response.result.message,
+      resultStatusLabel(response.result),
+      "",
+      true,
+      response.result.rule_results || [],
+    );
     renderTurnDetails(response.result);
     setStatus("Turn complete.");
   } catch (error) {
@@ -751,17 +823,17 @@ async function submitMessage(event) {
       return;
     }
     if (isMissingReport(error)) {
-      const lost = attachedFile?.filename ?? "The selected report";
+      const lost = attachedFiles.length === 1 ? attachedFiles[0].filename : "A selected file";
       const explanation = `${lost} is no longer available and was removed from this session.`;
       appendMessage("assistant", explanation, "request_error");
       setStatus(explanation, true);
-      selectedFileId = null;
     } else {
       appendMessage("assistant", error.message, "request_error");
       setStatus(error.message, true);
     }
     messageInput.value = message;
-    if (attachedFile) {
+    if (attachedFiles.length > 0) {
+      // Reloading the list also drops any selected file that is gone.
       await loadFiles().catch(() => {});
     }
   } finally {

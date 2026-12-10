@@ -20,18 +20,13 @@ from starlette.concurrency import run_in_threadpool
 
 from agentic_eval_toyapp import __version__
 from agentic_eval_toyapp.agent import RagAgent, RagSpecialistAdapter, load_system_prompt
-from agentic_eval_toyapp.analysis import (
-    DeterministicAnalysisGenerationProvider,
-    OpenAIAnalysisGenerationProvider,
-    ReportAnalysisAgent,
-    load_analysis_prompt,
-)
 from agentic_eval_toyapp.backpressure import (
     RETRY_AFTER_SECONDS,
     RateLimitedCompletionClient,
     ServerBusyError,
     TurnAdmission,
 )
+from agentic_eval_toyapp.clock import SystemClock
 from agentic_eval_toyapp.config import (
     AgentMode,
     AppSettings,
@@ -120,6 +115,16 @@ from agentic_eval_toyapp.retrieval import (
     FaissRetriever,
     corpus_sha256,
     load_corpus,
+)
+from agentic_eval_toyapp.review import (
+    EXPENSE_REVIEW_PROFILE,
+    MC_REVIEW_PROFILE,
+    DeterministicReviewGenerationProvider,
+    OpenAIReviewGenerationProvider,
+    ReviewAgent,
+    ReviewGenerationProvider,
+    ReviewProfile,
+    load_review_prompt,
 )
 from agentic_eval_toyapp.session_export import export_session
 from agentic_eval_toyapp.session_memory import SessionMemoryLedger
@@ -397,14 +402,73 @@ def _build_trace_recorder(
     )
 
 
+def _build_policy_retriever(settings: AppSettings) -> FaissRetriever:
+    """Load the embedding model and index the policy corpus."""
+    embedding_provider = SentenceTransformerEmbeddingProvider(
+        model_id=settings.embedding_model_id,
+        revision=settings.embedding_model_revision,
+        device=settings.embedding_device,
+        cache_dir=settings.embedding_cache_dir,
+        local_files_only=settings.embedding_local_files_only,
+    )
+    return FaissRetriever(
+        corpus=load_corpus(),
+        embedding_provider=embedding_provider,
+        default_top_k=settings.retrieval_top_k,
+        minimum_similarity=settings.retrieval_min_similarity,
+    )
+
+
+def _build_review_agent(
+    settings: AppSettings,
+    profile: ReviewProfile,
+    *,
+    retriever: AsyncRetriever,
+    clock: SystemClock,
+    completion_client: RateLimitedCompletionClient | None,
+) -> ReviewAgent:
+    """Construct one review specialist for the MC or the expense profile.
+
+    Deterministic mode passes no ``completion_client``, so the reviewer uses
+    the offline provider and never builds a model client.
+    """
+    provider: ReviewGenerationProvider
+    if completion_client is None:
+        provider = DeterministicReviewGenerationProvider(profile)
+    else:
+        provider = OpenAIReviewGenerationProvider(
+            model=settings.generation_model,
+            revision=settings.generation_model_revision,
+            temperature=settings.generation_temperature,
+            max_tokens=settings.review_max_output_tokens,
+            observation_name=profile.observation_name,
+            client=completion_client,
+        )
+    return ReviewAgent(
+        profile=profile,
+        provider=provider,
+        retriever=retriever,
+        clock=clock,
+        system_prompt=load_review_prompt(profile),
+        max_model_calls=settings.review_max_model_calls,
+        max_searches=settings.review_max_searches,
+        retrieval_top_k=settings.retrieval_top_k,
+    )
+
+
 def _build_rag_agent(
     settings: AppSettings,
     retrieval_limiter: CapacityLimiter,
     *,
     trace_export_enabled: bool | None = None,
     completion_client: ToolOrReplyCompletionClient | None = None,
+    retriever: FaissRetriever | None = None,
 ) -> RagAgent:
-    """Construct the configured RAG provider, retriever, and tracing boundary."""
+    """Construct the configured RAG provider, retriever, and tracing boundary.
+
+    Pass ``retriever`` to share one loaded index with other specialists;
+    without it the agent builds its own.
+    """
     export_traces = (
         settings.langfuse_enabled
         if trace_export_enabled is None
@@ -415,19 +479,8 @@ def _build_rag_agent(
         instrument_with_langfuse=export_traces,
         completion_client=completion_client,
     )
-    embedding_provider = SentenceTransformerEmbeddingProvider(
-        model_id=settings.embedding_model_id,
-        revision=settings.embedding_model_revision,
-        device=settings.embedding_device,
-        cache_dir=settings.embedding_cache_dir,
-        local_files_only=settings.embedding_local_files_only,
-    )
-    retriever = FaissRetriever(
-        corpus=load_corpus(),
-        embedding_provider=embedding_provider,
-        default_top_k=settings.retrieval_top_k,
-        minimum_similarity=settings.retrieval_min_similarity,
-    )
+    if retriever is None:
+        retriever = _build_policy_retriever(settings)
     system_prompt = load_system_prompt()
     trace_recorder = (
         _build_trace_recorder(
@@ -456,7 +509,7 @@ def _build_coordinator_agent(
     *,
     completion_client: RateLimitedCompletionClient | None = None,
 ) -> CoordinatorAgent:
-    """Construct the coordinator with RAG and report-analysis specialists.
+    """Construct the coordinator with the RAG and the two review specialists.
 
     Pass ``completion_client`` to share one client with other callers, such as
     the image transcriber; without it the coordinator builds its own.
@@ -467,7 +520,7 @@ def _build_coordinator_agent(
     else:
         api_key, base_url = settings.require_openai_configuration()
         # One client, so one pacing clock and one semaphore, serves the
-        # coordinator, the RAG specialist and the analysis specialist. The
+        # coordinator, the RAG specialist and both review specialists. The
         # Langfuse OpenAI drop-in records each of their calls as a generation.
         completion_client = completion_client or _build_completion_client(
             settings, instrument_with_langfuse=settings.langfuse_enabled
@@ -482,29 +535,32 @@ def _build_coordinator_agent(
             timeout_seconds=settings.generation_timeout_seconds,
             client=completion_client,
         )
+    # One index serves the RAG specialist and both reviewers, so the embedding
+    # model loads once. Both reviewers share one retrieval wrapper as well.
+    policy_retriever = _build_policy_retriever(settings)
     rag_agent = _build_rag_agent(
         settings,
         retrieval_limiter,
         trace_export_enabled=False,
         completion_client=completion_client,
+        retriever=policy_retriever,
     )
     rag_specialist = RagSpecialistAdapter(rag_agent)
-    if settings.generation_provider is GenerationProviderKind.DETERMINISTIC:
-        analysis_provider = DeterministicAnalysisGenerationProvider()
-    else:
-        analysis_provider = OpenAIAnalysisGenerationProvider(
-            model=settings.generation_model,
-            revision=settings.generation_model_revision,
-            temperature=settings.generation_temperature,
-            max_tokens=settings.analysis_max_output_tokens,
-            client=completion_client
-            or _build_completion_client(
-                settings, instrument_with_langfuse=settings.langfuse_enabled
-            ),
-        )
-    analysis_specialist = ReportAnalysisAgent(
-        provider=analysis_provider,
-        system_prompt=load_analysis_prompt(),
+    review_retriever = AsyncRetriever(policy_retriever, retrieval_limiter)
+    clock = SystemClock(settings.review_timezone)
+    mc_review_specialist = _build_review_agent(
+        settings,
+        MC_REVIEW_PROFILE,
+        retriever=review_retriever,
+        clock=clock,
+        completion_client=completion_client,
+    )
+    expense_review_specialist = _build_review_agent(
+        settings,
+        EXPENSE_REVIEW_PROFILE,
+        retriever=review_retriever,
+        clock=clock,
+        completion_client=completion_client,
     )
     trace_recorder: CoordinatorTraceRecorder = NoOpCoordinatorTraceRecorder()
     if settings.langfuse_enabled:
@@ -529,8 +585,11 @@ def _build_coordinator_agent(
                 "coordinator_prompt_sha256": hashlib.sha256(
                     load_coordinator_prompt().encode()
                 ).hexdigest(),
-                "analysis_prompt_sha256": hashlib.sha256(
-                    load_analysis_prompt().encode()
+                "mc_review_prompt_sha256": hashlib.sha256(
+                    load_review_prompt(MC_REVIEW_PROFILE).encode()
+                ).hexdigest(),
+                "expense_review_prompt_sha256": hashlib.sha256(
+                    load_review_prompt(EXPENSE_REVIEW_PROFILE).encode()
                 ).hexdigest(),
             },
         )
@@ -539,7 +598,8 @@ def _build_coordinator_agent(
         system_prompt=load_coordinator_prompt(),
         max_model_calls=settings.coordinator_max_model_calls,
         rag_specialist=rag_specialist,
-        analysis_specialist=analysis_specialist,
+        mc_review_specialist=mc_review_specialist,
+        expense_review_specialist=expense_review_specialist,
         trace_recorder=trace_recorder,
     )
 
@@ -785,8 +845,26 @@ async def _handle_trace_export_error(
 
 
 async def _handle_request_validation_error(
-    _request: Request, _error: Exception
+    request: Request, error: Exception
 ) -> JSONResponse:
+    # The schema caps file_ids at the highest allowed setting, so a message with
+    # too many files fails here before the handler's own limit check. It gets
+    # the same error code either way.
+    # A body with too many file_ids is reported as too_many_attachments even
+    # when it has other errors, because the file limit is the clearer problem.
+    if isinstance(error, RequestValidationError) and any(
+        item.get("type") == "too_long"
+        and tuple(item.get("loc", ())) == ("body", "file_ids")
+        for item in error.errors()
+    ):
+        log_failure(
+            event="message",
+            agent="api",
+            operation="resolve_attachments",
+            code="too_many_attachments",
+            level=logging.WARNING,
+        )
+        return await _handle_report_attachment_limit(request, error)
     return _public_error(
         status_code=422,
         code="invalid_request",
@@ -1211,6 +1289,9 @@ def create_app(
                     for demo in demos
                 ],
                 "langfuse_project_url": resolved_settings.langfuse_project_url or "",
+                "max_files_per_message": (
+                    resolved_settings.upload_max_files_per_message
+                ),
             },
             headers=_PAGE_SECURITY_HEADERS,
         )

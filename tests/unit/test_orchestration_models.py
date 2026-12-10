@@ -7,48 +7,71 @@ from pydantic import TypeAdapter, ValidationError
 
 from agentic_eval_toyapp.models import AttachmentMediaType
 from agentic_eval_toyapp.orchestration_models import (
-    AnalysisHandoffRequest,
     CoordinatorAction,
     CoordinatorActionKind,
     CoordinatorAttachment,
     CoordinatorRequest,
-    CoordinatorRouteAnalysisAction,
+    CoordinatorRouteExpenseReviewAction,
+    CoordinatorRouteMcReviewAction,
 )
+from agentic_eval_toyapp.review_models import ReviewHandoffRequest
 
 _ACTION_ADAPTER: TypeAdapter[CoordinatorAction] = TypeAdapter(CoordinatorAction)
+_REVIEW_ACTIONS = (CoordinatorRouteMcReviewAction, CoordinatorRouteExpenseReviewAction)
 
 
 def _attachment() -> CoordinatorAttachment:
     return CoordinatorAttachment(
         file_id=uuid4(),
-        filename="report.md",
+        filename="mc.md",
         media_type=AttachmentMediaType.MARKDOWN,
         byte_size=20,
-        extracted_text="Revenue increased.",
+        extracted_text="Unfit for duty.",
     )
 
 
-def test_coordinator_action_union_rejects_unknown_and_malformed_actions() -> None:
+def test_action_kinds_are_the_five_coordinator_routes() -> None:
+    assert [kind.value for kind in CoordinatorActionKind] == [
+        "answer",
+        "clarify",
+        "route_rag",
+        "route_mc_review",
+        "route_expense_review",
+    ]
+
+
+@pytest.mark.parametrize("kind", ["route_mc_review", "route_expense_review"])
+def test_coordinator_action_union_rejects_unknown_and_malformed_actions(
+    kind: str,
+) -> None:
     """Only the fixed action vocabulary and its exact fields are accepted."""
     with pytest.raises(ValidationError):
         _ACTION_ADAPTER.validate_python({"kind": "unknown", "task": "Work"})
     with pytest.raises(ValidationError):
         _ACTION_ADAPTER.validate_python({"kind": "answer", "markdown": " "})
     with pytest.raises(ValidationError):
+        _ACTION_ADAPTER.validate_python({"kind": kind, "task": "Check", "file_ids": []})
+    with pytest.raises(ValidationError):
         _ACTION_ADAPTER.validate_python(
-            {"kind": "route_analysis", "task": "Analyse", "file_ids": []}
+            {
+                "kind": kind,
+                "task": "Check",
+                "file_ids": [str(uuid4()) for _ in range(11)],
+            }
         )
 
 
-def test_analysis_route_rejects_duplicate_files() -> None:
-    """A report may enter one analysis handoff at most once."""
-    file_id = uuid4()
+@pytest.mark.parametrize("action_type", _REVIEW_ACTIONS)
+def test_review_routes_accept_up_to_ten_unique_files(
+    action_type: type[CoordinatorRouteMcReviewAction]
+    | type[CoordinatorRouteExpenseReviewAction],
+) -> None:
+    """An attachment may enter one review handoff at most once."""
+    file_ids = tuple(uuid4() for _ in range(10))
 
+    assert action_type(task="Check", file_ids=file_ids).file_ids == file_ids
     with pytest.raises(ValidationError, match="unique"):
-        CoordinatorRouteAnalysisAction(
-            task="Analyse the report",
-            file_ids=(file_id, file_id),
-        )
+        action_type(task="Check", file_ids=(file_ids[0], file_ids[0]))
 
 
 def test_coordinator_request_requires_unique_available_actions() -> None:
@@ -72,14 +95,11 @@ def test_coordinator_request_requires_unique_available_actions() -> None:
         )
 
 
-def test_analysis_handoff_requires_validated_content() -> None:
-    """Analysis cannot run without an authorized non-empty report."""
+def test_review_handoff_requires_validated_content() -> None:
+    """A review cannot run without at least one authorized attachment."""
     attachment = _attachment()
-    handoff = AnalysisHandoffRequest(
-        task="Summarise the report",
-        attachments=(attachment,),
-    )
+    handoff = ReviewHandoffRequest(task="Check the MC", attachments=(attachment,))
 
     assert handoff.attachments == (attachment,)
     with pytest.raises(ValidationError):
-        AnalysisHandoffRequest(task="Summarise the report", attachments=())
+        ReviewHandoffRequest(task="Check the MC", attachments=())

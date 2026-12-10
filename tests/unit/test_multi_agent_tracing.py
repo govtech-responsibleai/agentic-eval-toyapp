@@ -16,10 +16,6 @@ from starlette.testclient import TestClient
 import agentic_eval_toyapp.multi_agent_tracing as tracing_module
 import agentic_eval_toyapp.tracing as base_tracing_module
 from agentic_eval_toyapp.agent import RagAgent, RagSpecialistAdapter
-from agentic_eval_toyapp.analysis import (
-    DeterministicAnalysisGenerationProvider,
-    ReportAnalysisAgent,
-)
 from agentic_eval_toyapp.app import create_app
 from agentic_eval_toyapp.clock import FixedClock
 from agentic_eval_toyapp.config import AppSettings, GenerationProviderKind
@@ -43,7 +39,7 @@ from agentic_eval_toyapp.orchestration_models import (
     CoordinatorAnswerAction,
     CoordinatorAttachment,
     CoordinatorRequest,
-    CoordinatorRouteAnalysisAction,
+    CoordinatorRouteMcReviewAction,
     CoordinatorRouteRagAction,
 )
 from agentic_eval_toyapp.providers import (
@@ -368,58 +364,73 @@ async def test_rag_route_has_one_nested_specialist_and_search_tool() -> None:
 
 
 @pytest.mark.anyio
-async def test_analysis_route_spans_never_hold_report_text() -> None:
+async def test_mc_review_route_nests_the_review_under_one_delegation() -> None:
     client = _Client()
     report = _report()
+    reviewer = ReviewAgent(
+        profile=MC_REVIEW_PROFILE,
+        provider=ScriptedReviewGenerationProvider(
+            (
+                SearchAction(query="MC rules", top_k=1),
+                ReviewAnswerAction(
+                    kind="answer",
+                    markdown="Named doctor. [LEAVE-001#1]",
+                    citations=("LEAVE-001#1",),
+                    rule_results=(
+                        RuleResult(rule="LEAVE-001#1", outcome=RuleOutcome.MET),
+                    ),
+                ),
+            )
+        ),
+        retriever=AsyncRetriever(_Retriever(), CapacityLimiter(1)),
+        clock=FixedClock(date(2026, 3, 10)),
+        system_prompt="Review.",
+    )
     agent = CoordinatorAgent(
         provider=ScriptedCoordinatorGenerationProvider(
             (
-                CoordinatorRouteAnalysisAction(
-                    task="Summarise findings",
+                CoordinatorRouteMcReviewAction(
+                    task="Check this MC",
                     file_ids=(report.metadata.file_id,),
                 ),
             )
         ),
         system_prompt="Coordinate.",
-        analysis_specialist=ReportAnalysisAgent(
-            provider=DeterministicAnalysisGenerationProvider(),
-            system_prompt="Analyse reports.",
-        ),
+        mc_review_specialist=reviewer,
         trace_recorder=_recorder(client),
     )
 
     result = await agent.run(
-        "Summarise findings", session_id="session-analysis", reports=(report,)
+        "Check this MC", session_id="session-review", reports=(report,)
     )
 
     assert result.status is AgentTurnStatus.ANSWERED
+    assert result.rule_results == (
+        RuleResult(rule="LEAVE-001#1", outcome=RuleOutcome.MET),
+    )
     assert _shape(client) == [
         ("agent-turn", "agent", 0),
         ("inspect-input", "span", 1),
         ("select-route", "span", 1),
-        ("delegate-analysis", "agent", 1),
+        ("delegate-mc-review", "agent", 1),
         ("inspect-content", "span", 2),
-        ("select-analysis", "span", 2),
-        ("validate-report-references", "evaluator", 2),
+        ("select-review", "span", 2),
+        ("search_knowledge_base", "tool", 2),
+        ("select-review", "span", 2),
+        ("validate-review", "evaluator", 2),
         ("return-response", "span", 1),
     ]
     assert _span_input(client.observations[2])["available_actions"] == [
         "answer",
         "clarify",
         "route_rag",
-        "route_analysis",
+        "route_mc_review",
+        "route_expense_review",
     ]
-    assert _span_input(client.observations[5]) == {
-        "source_count": 1,
-        "history_message_count": 0,
-        "model_call_number": 1,
-    }
-    # Report text reaches Langfuse only through the drop-in's generations. The
-    # app's own observations never carry it, so they stay small.
-    observation_data = str(
-        [(item.input, item.metadata) for item in client.observations]
-    )
-    assert report.extracted_text not in observation_data
+    # Traces are never redacted, so the delegation carries the full MC text.
+    delegate_input = cast(dict[str, Any], client.observations[3].input)
+    assert delegate_input["attachments"][0]["text"] == report.extracted_text
+    assert _updated(client.observations[3], "output") == [result.message]
 
 
 def test_coordinator_trace_recorder_creates_its_client_without_a_mask(
