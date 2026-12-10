@@ -1,0 +1,15 @@
+{
+  "metric": "review_grounding",
+  "labels": [
+    {
+      "case_id": "case-0007",
+      "expected_pass": true,
+      "rationale": "The review cites only rules that were retrieved in the turn, so every cited rule is grounded in retrieved policy text."
+    },
+    {
+      "case_id": "case-0008",
+      "expected_pass": false,
+      "rationale": "The review reports a result for SICK-001#10, the hospitalisation rule, which was never retrieved in the turn and does not apply to this question. The result is ungrounded."
+    }
+  ]
+}

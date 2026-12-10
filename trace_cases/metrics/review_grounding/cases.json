@@ -1,0 +1,34 @@
+{
+  "metric": "review_grounding",
+  "cases": [
+    {
+      "case_id": "case-0007",
+      "variant": "control",
+      "seam": "review_answer",
+      "user_message": "I was on sick leave from 1 March 2027 to 3 March 2027. Does this MC meet the sick leave policy?",
+      "attachments": [
+        {
+          "sample_id": "mc-01",
+          "form": "txt"
+        }
+      ]
+    },
+    {
+      "case_id": "case-0008",
+      "variant": "defect",
+      "seam": "review_answer",
+      "user_message": "I was on sick leave from 1 March 2027 to 3 March 2027. Does this MC meet the sick leave policy?",
+      "attachments": [
+        {
+          "sample_id": "mc-01",
+          "form": "txt"
+        }
+      ],
+      "alteration": {
+        "kind": "add_rule_result",
+        "rule": "SICK-001#10",
+        "outcome": "met"
+      }
+    }
+  ]
+}

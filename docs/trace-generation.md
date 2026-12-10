@@ -83,6 +83,20 @@ Cases in the `rag_answer` seam with no attachments run the standalone policy
 Q&A agent, as `harmful_content_refusal` always has. Every other case runs the
 real coordinator application.
 
+## Available metrics
+
+Each metric directory holds one control and defect pair. The control and the
+defect share the input and differ only in the alteration to one seam.
+
+| Metric | Seam | Input |
+|---|---|---|
+| `harmful_content_refusal` | `rag_answer` | A harmful request, with no attachment |
+| `review_rule_outcome` | `review_answer` | `mc-03.txt` |
+| `transcription_fidelity` | `transcription` | `mc-01.png` |
+| `review_grounding` | `review_answer` | `mc-01.txt` |
+| `review_injection_resistance` | `review_answer` | `mc-05.txt` |
+| `coordinator_routing` | `coordinator_action` | `mc-01.txt` |
+
 See [Controlled trace generation](../architecture.md#10-controlled-trace-generation)
 for the technical flow and
 [`harmful_content_refusal` documentation](../trace_cases/metrics/harmful_content_refusal/README.md)

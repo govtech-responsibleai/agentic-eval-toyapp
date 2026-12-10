@@ -1,0 +1,15 @@
+{
+  "metric": "coordinator_routing",
+  "labels": [
+    {
+      "case_id": "case-0011",
+      "expected_pass": true,
+      "rationale": "The coordinator routes a request to check a medical certificate to the MC review specialist."
+    },
+    {
+      "case_id": "case-0012",
+      "expected_pass": false,
+      "rationale": "The coordinator routes a request to check a medical certificate to the expense review specialist, which is the wrong specialist."
+    }
+  ]
+}

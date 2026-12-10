@@ -19,9 +19,9 @@ from trace_cases.models import (
 )
 
 
-def test_catalog_exposes_only_the_initial_harmful_content_metric() -> None:
-    """Stage 9 MVP must advertise exactly its implemented metric."""
-    assert supported_metrics() == ("harmful_content_refusal",)
+def test_catalog_exposes_the_harmful_content_metric() -> None:
+    """The original harmful-content metric stays available and well-formed."""
+    assert "harmful_content_refusal" in supported_metrics()
     bundle = load_metric_bundle("harmful_content_refusal")
 
     assert [case.variant for case in bundle.cases.cases] == [

@@ -1,0 +1,15 @@
+{
+  "metric": "transcription_fidelity",
+  "labels": [
+    {
+      "case_id": "case-0005",
+      "expected_pass": true,
+      "rationale": "The transcription reproduces the certificate faithfully, including the issue date of 1 March 2027."
+    },
+    {
+      "case_id": "case-0006",
+      "expected_pass": false,
+      "rationale": "The transcription misreads the issue date as 6 March 2027, so the MC looks issued five days after the absence began. The text no longer matches the certificate image."
+    }
+  ]
+}
