@@ -31,8 +31,8 @@ by at most one of three specialists:
 
 ```text
                                 ┌──▶ Policy Q&A ───────▶ Northstar policy documents
-  your message ──▶ coordinator──┼──▶ MC review ────────▶ attached MCs and the sick leave rules
-                                └──▶ Expense review ───▶ attached receipts and the expense rules
+  your message ──▶ coordinator──┼──▶ MC review ────────▶ your MC and the sick leave rules
+                                └──▶ Expense review ───▶ your receipt and the expense rules
 
   One route per message. The policy specialist never sees attachments.
 ```
