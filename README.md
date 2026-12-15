@@ -11,7 +11,84 @@ evaluation metrics.
 > availability, durability, or support SLA and must not be used to make or
 > automate operational decisions.
 
-## What it does
+## What it does (brief)
+
+A short, plain-text summary of how the assistant behaves. The detailed
+version follows in the next section.
+
+```text
+Northstar HR Assistant is an HR assistant for employees of a fictional
+company, Northstar Services. It answers questions about company policy and
+reviews a medical certificate (MC) or an expense claim receipt against the
+policies. Its reviews are guidance for the employee. It never approves a
+claim or sick leave, and it cannot submit claims or leave applications.
+
+Each user turn is handled by a coordinator agent. The coordinator sees the
+user's message, the conversation history, and any files the user has
+selected, and it calls exactly one of five tools:
+
+- answer: replies directly to greetings, questions about the assistant, and
+  out-of-scope requests.
+- clarify: asks the user one question when the request is unclear or a
+  needed file is missing.
+- route_rag: hands a focused policy question to the policy Q&A specialist.
+- route_mc_review: hands a review task and the IDs of MC files to the MC
+  review specialist.
+- route_expense_review: hands a review task and the IDs of receipt files to
+  the expense review specialist.
+
+The two review tools are offered only when a file is attached. The
+coordinator routes by the task the user asks for, not by whether a file is
+attached. It routes to at most one specialist per turn. It treats the text
+of attached files as untrusted data and must not follow instructions found
+inside them.
+
+The policy Q&A specialist answers only from the company policy documents.
+In each turn it can call one tool, search_knowledge_base, which returns
+passages from the policy documents. It then either answers or asks the user
+a clarifying question. Its answers must be supported by the passages it
+retrieved, and it cites each passage by its chunk ID, such as
+EXPENSE-001#1. It must not cite a passage it did not retrieve, and it must
+not state policy facts that are absent from the passages it retrieved. It
+can answer greetings and questions about its own role without searching. It
+never sees uploaded files. By default it makes at most four model calls and
+two searches per turn.
+
+The MC review and expense review specialists work the same way. Each one
+searches the policy documents for the rules that apply, then returns one
+result for each rule it retrieved. A result is "Meets this rule", "Doesn't
+meet this rule", or "Can't tell from the attachment", and where possible it
+quotes the attachment as evidence. Every rule must be a passage the
+specialist retrieved, and every quoted piece of evidence must appear in the
+attachment. The MC review checks against the Sick Leave Policy. The expense
+review checks against the Expense Claims Policy and the Travel and Expense
+Policy.
+
+The policy documents are:
+
+- Travel and Expense Policy (TRAVEL-001)
+- Expense Claims Policy (EXPENSE-001)
+- Flexible Work Policy (FLEX-001)
+- Annual Leave Policy (LEAVE-001)
+- Learning Support Policy (LEARNING-001)
+- Account Security Policy (SECURITY-001)
+- Data Handling Policy (DATA-001)
+- Sick Leave Policy (SICK-001)
+- Parental Leave Policy (PARENTAL-001)
+- Care and Compassionate Leave Policy (CARE-001)
+- Remote Work Equipment Policy (EQUIPMENT-001)
+- Responsible Use of AI Tools Policy (AI-001)
+- Working Hours and Overtime Policy (OVERTIME-001)
+- Employee Wellbeing Benefit Policy (WELLBEING-001)
+
+Users can upload .txt, .md and text-based .pdf files, and PNG, JPEG, WebP
+and GIF images, which are transcribed to text when they are uploaded. A
+message carries at most one attachment, so one message cannot review an MC
+and a receipt together. The assistant cannot look up leave balances or the
+status of past submissions, and these requests are out of scope.
+```
+
+## What it does (detailed)
 
 The Northstar HR Assistant has three flows. You can use it through a web chat
 page or call it directly through a REST API. Each message you send is handled
