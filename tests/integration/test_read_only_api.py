@@ -116,7 +116,9 @@ def test_get_still_works_on_read_only_session(demo_client: Client) -> None:
 
 def test_export_still_works_on_read_only_session(demo_client: Client) -> None:
     """Export on a read-only session still succeeds and excludes read_only."""
-    demo = load_demos()[0]
+    # A session with files exports as a ZIP, so pick one without files to
+    # read the export as JSON.
+    demo = next(demo for demo in load_demos() if not demo.reports)
     response: Response = demo_client.get(f"/api/v1/sessions/{demo.session_id}/export")
     assert response.status_code == 200
     payload = response.json()
