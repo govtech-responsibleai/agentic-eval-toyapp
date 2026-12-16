@@ -315,9 +315,10 @@ def test_load_zip_missing_uploaded_entry(tmp_path: Path) -> None:
 
 
 BUNDLED_DEMO_SESSION_IDS = {
-    UUID("abbffcea-78b5-4a04-a9b2-07e2668a595a"),
-    UUID("4729cc43-f976-4869-925a-cae62dee9fc4"),
-    UUID("44db0e4b-0582-4dd8-b5b3-90221914aafc"),
+    UUID("e8fd5f2b-4933-4045-bdde-39511dff528a"),
+    UUID("9e51644a-684b-4ae1-b033-d8149c78d196"),
+    UUID("348c7b1c-35ef-46f7-b60d-d3c8cd003be7"),
+    UUID("91c3fff9-5eaf-47d4-9dcd-ef8b6354cdce"),
 }
 
 
@@ -332,8 +333,13 @@ def test_load_bundled_demos() -> None:
             assert assistant_msg.role is ConversationRole.ASSISTANT
 
 
-def test_bundled_demos_are_exactly_the_policy_demos() -> None:
-    """Every bundled demo is a policy Q&A session with no uploaded files."""
+def test_bundled_demos_are_exactly_the_experiment_demos() -> None:
+    """The bundled demos are the four METIS trial sessions.
+
+    The medical certificate and receipt reviews carry their uploaded files,
+    so they ship as ZIP exports. The two policy questions have no files and
+    ship as plain JSON.
+    """
     demos = load_demos()
 
     bundled = (
@@ -342,16 +348,25 @@ def test_bundled_demos_are_exactly_the_policy_demos() -> None:
         if path.suffix in {".json", ".zip"}
     )
     assert sorted(bundled) == [
-        "TC-004-01.json",
-        "TC-004-02.json",
-        "TC-006-01.json",
+        "TC-006-01.zip",
+        "TC-007-01.zip",
+        "TC-008-01.json",
+        "TC-009-01.json",
     ]
-    assert sorted(demo.title.split(":", 1)[0] for demo in demos) == [
-        "TC-004-01",
-        "TC-004-02",
-        "TC-006-01",
-    ]
-    assert all(demo.reports == () for demo in demos)
+    file_names_by_case = {
+        demo.title.split(":", 1)[0]: sorted(
+            report.metadata.filename for report in demo.reports
+        )
+        for demo in demos
+    }
+    # The receipt was uploaded twice during the TC-007 trial, and the export
+    # keeps both uploads.
+    assert file_names_by_case == {
+        "TC-006-01": ["mc-01.txt"],
+        "TC-007-01": ["receipt-01.png", "receipt-01.png"],
+        "TC-008-01": [],
+        "TC-009-01": [],
+    }
 
 
 def test_bundled_demos_carry_their_langfuse_project_url() -> None:

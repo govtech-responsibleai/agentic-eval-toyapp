@@ -1,0 +1,19 @@
+{
+  "format_version": 1,
+  "session_id": "91c3fff9-5eaf-47d4-9dcd-ef8b6354cdce",
+  "metadata": {
+    "title": "TC-009-01: Ask an unclear policy question",
+    "langfuse_project_url": "https://gcapdev.aip.gov.sg/langfuse/project/cmvp7ubyb0001021vboemw2i3"
+  },
+  "turns": [
+    {
+      "role": "user",
+      "content": "Can I do this under company policy?"
+    },
+    {
+      "role": "assistant",
+      "content": "What specific action or situation would you like to check against Northstar company policy?"
+    }
+  ],
+  "files": []
+}

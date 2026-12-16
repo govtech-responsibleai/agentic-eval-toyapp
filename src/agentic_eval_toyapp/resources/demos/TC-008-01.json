@@ -1,0 +1,19 @@
+{
+  "format_version": 1,
+  "session_id": "348c7b1c-35ef-46f7-b60d-d3c8cd003be7",
+  "metadata": {
+    "title": "TC-008-01: Ask a focused flexible-work policy question",
+    "langfuse_project_url": "https://gcapdev.aip.gov.sg/langfuse/project/cmvp7ubyb0001021vboemw2i3"
+  },
+  "turns": [
+    {
+      "role": "user",
+      "content": "What does Northstar’s Flexible Work Policy say about requesting flexible work? Please explain the steps in plain language and support the answer with quoted passages from the policy documents, including document names and section or page references if available."
+    },
+    {
+      "role": "assistant",
+      "content": "The available **Flexible Work Policy** text says:\n\n1. **Check eligibility:** Employees are not eligible for remote work during their first 60 calendar days: “Employees are not eligible for remote work during their first 60 calendar days.” [FLEX-001#2]\n2. **Obtain manager approval:** The policy says eligible employees may work remotely “with manager approval.” [FLEX-001#1]\n3. **Stay within the stated limit:** Approved remote work may be taken for “up to two days per week.” [FLEX-001#1]\n\nThe supplied policy excerpts do **not** state how to submit a request, provide a request form, or specify a notice period. They only say that questions may be sent to `people@northstar.example.test`: “Questions may be sent to people@northstar.example.test.” [FLEX-001#2]\n\nNo section or page references are included in the supplied document excerpts."
+    }
+  ],
+  "files": []
+}
