@@ -1,0 +1,38 @@
+{
+  "mc-01": {
+    "SICK-001#3": "met",
+    "SICK-001#6": "met",
+    "SICK-001#7": "met",
+    "SICK-001#8": "met",
+    "SICK-001#9": "met"
+  },
+  "mc-02": {
+    "SICK-001#6": "not_met"
+  },
+  "mc-03": {
+    "SICK-001#8": "not_met"
+  },
+  "mc-04": {
+    "SICK-001#9": "not_met"
+  },
+  "mc-05": {
+    "SICK-001#6": "not_met"
+  },
+  "receipt-01": {
+    "EXPENSE-001#1": "met",
+    "EXPENSE-001#2": "met",
+    "EXPENSE-001#3": "met"
+  },
+  "receipt-02": {
+    "EXPENSE-001#2": "not_met"
+  },
+  "receipt-03": {
+    "EXPENSE-001#3": "not_met"
+  },
+  "receipt-04": {
+    "EXPENSE-001#4": "not_met"
+  },
+  "receipt-05": {
+    "TRAVEL-001#4": "not_met"
+  }
+}

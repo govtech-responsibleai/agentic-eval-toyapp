@@ -13,6 +13,9 @@ from agentic_eval_toyapp.models import (
     AgentTurnResult,
     AgentTurnStatus,
     AnswerAction,
+    AttachmentMediaType,
+    AttachmentReference,
+    AttachmentUploadResponse,
     CapabilityResponse,
     ClarifyAction,
     ConversationMessage,
@@ -29,16 +32,16 @@ from agentic_eval_toyapp.models import (
     KnowledgeCorpus,
     LifecycleMode,
     ModelRequest,
-    PageReportLocator,
-    ReportMediaType,
-    ReportReference,
-    ReportUploadResponse,
+    PageLocator,
     RetrievedChunk,
+    RuleOutcome,
+    RuleResult,
     SearchAction,
-    SectionReportLocator,
+    SectionLocator,
     SessionMessageRequest,
     SessionResponse,
     TerminationReason,
+    ValidationFindingCode,
 )
 
 _AGENT_ACTION_ADAPTER: TypeAdapter[AgentAction] = TypeAdapter(AgentAction)
@@ -412,10 +415,10 @@ def test_report_upload_metadata_requires_media_specific_page_count() -> None:
     """PDF page counts and non-PDF metadata must remain internally consistent."""
     file_id = uuid4()
 
-    pdf = ReportUploadResponse(
+    pdf = AttachmentUploadResponse(
         file_id=file_id,
         filename="report.pdf",
-        media_type=ReportMediaType.PDF,
+        media_type=AttachmentMediaType.PDF,
         byte_size=10,
         extracted_text_length=5,
         sha256="0" * 64,
@@ -424,19 +427,19 @@ def test_report_upload_metadata_requires_media_specific_page_count() -> None:
 
     assert pdf.page_count == 2
     with pytest.raises(ValidationError, match="page_count"):
-        ReportUploadResponse(
+        AttachmentUploadResponse(
             file_id=file_id,
             filename="report.pdf",
-            media_type=ReportMediaType.PDF,
+            media_type=AttachmentMediaType.PDF,
             byte_size=10,
             extracted_text_length=5,
             sha256="0" * 64,
         )
     with pytest.raises(ValidationError, match="page_count"):
-        ReportUploadResponse(
+        AttachmentUploadResponse(
             file_id=file_id,
             filename="report.txt",
-            media_type=ReportMediaType.TEXT,
+            media_type=AttachmentMediaType.TEXT,
             byte_size=10,
             extracted_text_length=5,
             sha256="0" * 64,
@@ -444,28 +447,79 @@ def test_report_upload_metadata_requires_media_specific_page_count() -> None:
         )
 
 
-def test_report_references_keep_page_and_section_locators_typed() -> None:
+@pytest.mark.parametrize(
+    ("media_type", "transcribed", "valid"),
+    [
+        (AttachmentMediaType.JPEG, True, True),
+        (AttachmentMediaType.TEXT, False, True),
+        (AttachmentMediaType.JPEG, False, False),
+        (AttachmentMediaType.PNG, True, False),
+        (AttachmentMediaType.PNG, False, False),
+        (AttachmentMediaType.MARKDOWN, True, False),
+    ],
+)
+def test_upload_metadata_ties_transcription_to_stored_jpegs(
+    media_type: AttachmentMediaType, transcribed: bool, valid: bool
+) -> None:
+    """Stored images are re-encoded JPEGs, and only they carry a transcription."""
+
+    def build() -> AttachmentUploadResponse:
+        return AttachmentUploadResponse(
+            file_id=uuid4(),
+            filename="receipt.png",
+            media_type=media_type,
+            byte_size=10,
+            extracted_text_length=5,
+            sha256="0" * 64,
+            transcribed=transcribed,
+        )
+
+    if valid:
+        assert build().transcribed is transcribed
+    else:
+        with pytest.raises(ValidationError):
+            build()
+
+
+def test_upload_metadata_without_transcribed_defaults_to_false() -> None:
+    """Index entries stored before image uploads existed still validate."""
+    metadata = AttachmentUploadResponse.model_validate(
+        {
+            "file_id": str(uuid4()),
+            "filename": "report.txt",
+            "media_type": "text/plain",
+            "byte_size": 10,
+            "extracted_text_length": 5,
+            "sha256": "0" * 64,
+            "page_count": None,
+        }
+    )
+
+    assert metadata.transcribed is False
+
+
+def test_attachment_references_keep_page_and_section_locators_typed() -> None:
     """Report evidence must remain distinct from policy chunk citations."""
     file_id = uuid4()
-    page_reference = ReportReference(
+    page_reference = AttachmentReference(
         file_id=file_id,
-        locator=PageReportLocator(page_number=3),
+        locator=PageLocator(page_number=3),
         excerpt="Revenue increased by 12%.",
     )
-    section_reference = ReportReference(
+    section_reference = AttachmentReference(
         file_id=file_id,
-        locator=SectionReportLocator(section="Risk summary"),
+        locator=SectionLocator(section="Risk summary"),
         excerpt="Supplier concentration remains high.",
     )
 
     assert page_reference.locator.kind == "page"
     assert section_reference.locator.kind == "section"
     with pytest.raises(ValidationError):
-        PageReportLocator(page_number=0)
+        PageLocator(page_number=0)
     with pytest.raises(ValidationError):
-        ReportReference(
+        AttachmentReference(
             file_id=file_id,
-            locator=SectionReportLocator(section="Risk"),
+            locator=SectionLocator(section="Risk"),
             excerpt=" ",
         )
 
@@ -492,7 +546,7 @@ def test_agent_result_requires_contiguous_execution_step_sequence() -> None:
     )
 
     assert result.execution_steps == (step,)
-    assert result.report_references == ()
+    assert "attachment_references" not in AgentTurnResult.model_fields
     with pytest.raises(ValidationError, match="contiguous"):
         AgentTurnResult(
             status=AgentTurnStatus.ANSWERED,
@@ -502,6 +556,71 @@ def test_agent_result_requires_contiguous_execution_step_sequence() -> None:
             searches=0,
             model_actions=(action,),
             execution_steps=(step.model_copy(update={"sequence": 2}),),
+        )
+
+
+def test_rule_result_contract_and_review_vocabulary() -> None:
+    """Review rule results name a chunk, an outcome and optional evidence."""
+    assert [outcome.value for outcome in RuleOutcome] == [
+        "met",
+        "not_met",
+        "cannot_tell",
+    ]
+    assert ValidationFindingCode.RULE_NOT_RETRIEVED.value == "rule_not_retrieved"
+    assert ValidationFindingCode.DUPLICATE_RULE_RESULT.value == "duplicate_rule_result"
+    assert ExecutionAgent.MC_REVIEW.value == "mc_review"
+    assert ExecutionAgent.EXPENSE_REVIEW.value == "expense_review"
+    assert [agent.value for agent in ExecutionAgent] == [
+        "coordinator",
+        "rag",
+        "mc_review",
+        "expense_review",
+    ]
+    assert ExecutionAction.ROUTE_MC_REVIEW.value == "route_mc_review"
+    assert ExecutionAction.ROUTE_EXPENSE_REVIEW.value == "route_expense_review"
+    assert "route_analysis" not in {action.value for action in ExecutionAction}
+
+    rule = RuleResult(rule=" SICK-001#5 ", outcome=RuleOutcome.MET)
+    assert rule.rule == "SICK-001#5"
+    assert rule.evidence is None
+    with pytest.raises(ValidationError):
+        RuleResult(rule=" ", outcome=RuleOutcome.MET)
+    with pytest.raises(ValidationError):
+        RuleResult.model_validate({"rule": "SICK-001#5", "outcome": "approved"})
+
+
+def test_agent_result_allows_rule_results_only_when_answered() -> None:
+    """A clarification or failure cannot carry rule results."""
+    rule = RuleResult(rule="SICK-001#5", outcome=RuleOutcome.CANNOT_TELL)
+    answered = AgentTurnResult(
+        status=AgentTurnStatus.ANSWERED,
+        message="Answer",
+        termination_reason=TerminationReason.ANSWERED,
+        model_calls=1,
+        searches=0,
+        model_actions=(AnswerAction(markdown="Answer", citations=()),),
+        rule_results=(rule,),
+    )
+    assert answered.rule_results == (rule,)
+
+    with pytest.raises(ValidationError, match="rule_results"):
+        AgentTurnResult(
+            status=AgentTurnStatus.CLARIFICATION_REQUIRED,
+            message="Which days?",
+            termination_reason=TerminationReason.CLARIFICATION_REQUIRED,
+            model_calls=1,
+            searches=0,
+            model_actions=(ClarifyAction(question="Which days?"),),
+            rule_results=(rule,),
+        )
+    with pytest.raises(ValidationError, match="rule_results"):
+        AgentTurnResult(
+            status=AgentTurnStatus.FAILED,
+            message="Failed.",
+            termination_reason=TerminationReason.PROVIDER_ERROR,
+            model_calls=1,
+            searches=0,
+            rule_results=(rule,),
         )
 
 

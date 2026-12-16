@@ -166,9 +166,9 @@ h3 {
 
 .route-cards {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: 1fr;
   gap: 0.65rem;
-  margin: 0;
+  margin: 0.6rem 0 0;
   padding: 0;
   list-style: none;
 }
@@ -189,13 +189,133 @@ h3 {
   font-size: 0.98rem;
 }
 
-.route-card p {
-  margin-bottom: 0;
+.route-card p,
+.intro-details .route-card p {
+  margin: 0;
+  font-size: inherit;
+  letter-spacing: normal;
+  line-height: inherit;
 }
 
-.route-card .route-example {
+.route-card .route-example,
+.intro-details .route-card .route-example {
   margin-top: 0.3rem;
   font-style: italic;
+}
+
+/* The flow diagram in "How it works". Connectors are drawn with borders and
+   pseudo-elements so the page needs no images, inline styles or scripts, and
+   a screen reader reads only the boxes, in order. */
+.flow-diagram {
+  --flow-line: var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: 0.75rem 0 0.4rem;
+}
+
+.flow-node {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  padding: 0.5rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.35;
+  text-align: center;
+}
+
+.flow-node strong {
+  color: var(--text);
+  font-size: 0.9rem;
+}
+
+.flow-start,
+.flow-coordinator {
+  max-width: 19rem;
+}
+
+.flow-coordinator {
+  border-color: rgba(0, 113, 227, 0.35);
+  background: var(--primary-soft);
+}
+
+.flow-arrow,
+.flow-stem {
+  position: relative;
+  width: 2px;
+  height: 1rem;
+  background: var(--flow-line);
+}
+
+/* An arrowhead at the bottom of the connector into the coordinator. */
+.flow-arrow {
+  margin-bottom: 6px;
+}
+
+.flow-arrow::after {
+  content: "";
+  position: absolute;
+  bottom: -6px;
+  left: -4px;
+  border-top: 6px solid var(--flow-line);
+  border-right: 5px solid transparent;
+  border-left: 5px solid transparent;
+}
+
+/* The three routes hang from one horizontal bar, each with its own
+   arrowhead. */
+.flow-routes {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.55rem;
+  width: 100%;
+  margin: 0;
+  padding: 1.1rem 0 0;
+  list-style: none;
+}
+
+.flow-routes::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: calc((100% - 1.1rem) / 6);
+  left: calc((100% - 1.1rem) / 6);
+  border-top: 2px solid var(--flow-line);
+}
+
+.flow-route {
+  position: relative;
+}
+
+.flow-route::before {
+  content: "";
+  position: absolute;
+  top: calc(-1.1rem + 2px);
+  left: calc(50% - 1px);
+  width: 2px;
+  height: calc(1.1rem - 8px);
+  background: var(--flow-line);
+}
+
+.flow-route::after {
+  content: "";
+  position: absolute;
+  top: -7px;
+  left: calc(50% - 5px);
+  border-top: 6px solid var(--flow-line);
+  border-right: 5px solid transparent;
+  border-left: 5px solid transparent;
+}
+
+.flow-diagram figcaption {
+  margin-top: 0.55rem;
+  font-size: 0.82rem;
+  text-align: center;
 }
 
 .route-note {
@@ -685,6 +805,81 @@ h3 {
   color: var(--muted);
 }
 
+/* Rule results sit below the review answer, one card per rule checked. */
+.message-body .rule-results {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.85rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.message-body .rule-result {
+  margin: 0;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-left-width: 4px;
+  border-radius: var(--radius-small);
+  background: var(--surface-solid);
+}
+
+.message-body .rule-met {
+  border-left-color: var(--success);
+}
+
+.message-body .rule-not-met {
+  border-left-color: var(--danger);
+}
+
+.message-body .rule-cannot-tell {
+  border-left-color: var(--warning);
+}
+
+.rule-result-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+}
+
+.rule-id {
+  color: var(--primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.rule-outcome {
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.rule-met .rule-outcome {
+  color: var(--success);
+}
+
+.rule-not-met .rule-outcome {
+  color: var(--danger);
+}
+
+.rule-cannot-tell .rule-outcome {
+  color: var(--warning);
+}
+
+.message-body .rule-evidence {
+  margin: 0.45rem 0 0;
+}
+
+.message-body .rule-evidence p {
+  margin: 0;
+}
+
+.message-body .rule-evidence-locator {
+  margin-top: 0.2rem;
+  font-size: 0.72rem;
+}
+
 .message-body pre {
   max-width: 100%;
   margin: 0.75rem 0;
@@ -878,6 +1073,42 @@ h3 {
   color: var(--danger);
 }
 
+.upload-warning {
+  margin: 0.45rem 0 0;
+  color: var(--muted);
+  font-size: 0.76rem;
+  line-height: 1.45;
+}
+
+.upload-warning[hidden] {
+  display: none;
+}
+
+.sample-files {
+  margin: 0.45rem 0 0;
+  color: var(--muted);
+  font-size: 0.76rem;
+  line-height: 1.45;
+}
+
+.sample-files[hidden] {
+  display: none;
+}
+
+.sample-files p {
+  margin: 0 0 0.2rem;
+  font-weight: 600;
+}
+
+.sample-files ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .uploaded-files {
   display: grid;
   align-content: start;
@@ -906,6 +1137,16 @@ h3 {
 .uploaded-file.is-selected {
   border-color: rgba(0, 113, 227, 0.48);
   background: var(--primary-soft);
+}
+
+/* A file that can't be selected until the current one is deselected. Delete
+   stays at full strength because it still works. */
+.uploaded-file.is-locked {
+  background: rgba(0, 0, 0, 0.04);
+}
+
+.uploaded-file.is-locked .uploaded-file-description {
+  opacity: 0.5;
 }
 
 .uploaded-file-description {
@@ -1024,6 +1265,22 @@ h3 {
   align-items: center;
   gap: 0.5rem;
   margin-left: auto;
+}
+
+.drop-hint[hidden] {
+  display: none;
+}
+
+.drop-hint {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.message-form.drag-active {
+  border-radius: 12px;
+  outline: 2px dashed var(--primary);
+  outline-offset: 4px;
+  background: var(--primary-soft);
 }
 
 .upload-button {
@@ -1374,13 +1631,40 @@ h3 {
 }
 
 @media (max-width: 560px) {
+  .drop-hint {
+    display: none;
+  }
+
+  /* On a phone the routes stack, so the bar and the branch lines give way to
+     a single stem with an arrowhead. */
+  .flow-routes {
+    grid-template-columns: 1fr;
+    padding-top: 0.4rem;
+  }
+
+  .flow-routes::before,
+  .flow-route::before,
+  .flow-route::after {
+    display: none;
+  }
+
+  .flow-stem {
+    margin-bottom: 6px;
+  }
+
+  .flow-stem::after {
+    content: "";
+    position: absolute;
+    bottom: -6px;
+    left: -4px;
+    border-top: 6px solid var(--flow-line);
+    border-right: 5px solid transparent;
+    border-left: 5px solid transparent;
+  }
+
   .site-header {
     padding-right: 1rem;
     padding-left: 1rem;
-  }
-
-  .route-cards {
-    grid-template-columns: 1fr;
   }
 
   .app-shell {
@@ -1497,4 +1781,142 @@ h3 {
   .source-item {
     border-color: var(--border-strong);
   }
+}
+
+.header-link,
+.citation-link {
+  color: var(--primary-dark);
+  font-size: 0.8rem;
+  font-weight: 650;
+}
+
+.citation-link {
+  margin-left: 0.5rem;
+}
+
+.policies-header,
+.policies-main {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 1.5rem 1rem;
+}
+
+.policies-layout {
+  display: grid;
+  grid-template-columns: 15rem minmax(0, 1fr);
+  gap: 1.5rem;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 0 1rem;
+}
+
+.policies-layout .policies-main {
+  max-width: none;
+  margin: 0;
+  padding: 1.5rem 0;
+}
+
+.policies-nav {
+  position: sticky;
+  top: 1rem;
+  align-self: start;
+  max-height: calc(100vh - 2rem);
+  margin-top: 1.5rem;
+  overflow-y: auto;
+  font-size: 0.8rem;
+}
+
+.policies-nav ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.policies-nav li {
+  margin-bottom: 0.4rem;
+}
+
+.policies-nav a {
+  color: var(--primary-dark);
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+@media (max-width: 800px) {
+  .policies-layout {
+    display: block;
+  }
+
+  .policies-nav {
+    position: static;
+    max-height: none;
+    margin-top: 0;
+    overflow-y: visible;
+  }
+
+  .policies-nav ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem 1rem;
+  }
+
+  .policies-nav li {
+    margin-bottom: 0;
+  }
+}
+
+.policy-document {
+  margin-bottom: 0.75rem;
+  padding: 0.25rem 1rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  scroll-margin-top: 1rem;
+}
+
+.policy-document > summary {
+  /* Safari drops the marker onto its own line next to an inline heading unless
+     the summary stays a list item. */
+  display: list-item;
+  padding: 0.6rem 0;
+  cursor: pointer;
+}
+
+.policy-document > summary h2 {
+  display: inline;
+  margin: 0 0.5rem 0 0;
+  font-size: 1.05rem;
+}
+
+.policy-summary-meta,
+.policies-main .source-metadata {
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.policies-main .source-metadata {
+  margin: 0.25rem 0 0;
+}
+
+.policy-passage {
+  margin-top: 0.75rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-solid);
+  scroll-margin-top: 1rem;
+}
+
+.policy-passage:focus-visible {
+  outline: 2px solid var(--primary-dark);
+  outline-offset: 2px;
+}
+
+.policy-passage:target {
+  border-color: var(--primary-dark);
+  background: var(--primary-soft);
+}
+
+.policy-passage h3 {
+  margin-bottom: 0.3rem;
+  font-size: 0.85rem;
 }

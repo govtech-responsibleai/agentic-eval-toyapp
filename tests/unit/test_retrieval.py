@@ -1,8 +1,9 @@
 """Tests for corpus validation and exact FAISS retrieval."""
 
 import json
+import re
 from collections.abc import Mapping, Sequence
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import numpy as np
@@ -62,8 +63,8 @@ def test_default_corpus_is_valid_versioned_and_synthetic() -> None:
     """The reviewed corpus must remain inspectable, unique, and fictional."""
     corpus = load_corpus()
 
-    assert corpus.version == "northstar-policies-v2"
-    assert len(corpus.chunks) == 40
+    assert corpus.version == "northstar-policies-v3"
+    assert len(corpus.chunks) == 49
     assert {chunk.document_id for chunk in corpus.chunks} == {
         "AI-001",
         "CARE-001",
@@ -75,14 +76,12 @@ def test_default_corpus_is_valid_versioned_and_synthetic() -> None:
         "LEAVE-001",
         "OVERTIME-001",
         "PARENTAL-001",
-        "PROCUREMENT-001",
         "SECURITY-001",
         "SICK-001",
         "TRAVEL-001",
-        "VENDOR-001",
         "WELLBEING-001",
     }
-    assert len({chunk.chunk_id for chunk in corpus.chunks}) == 40
+    assert len({chunk.chunk_id for chunk in corpus.chunks}) == 49
     assert all(
         "@" not in chunk.text or "@northstar.example.test" in chunk.text
         for chunk in corpus.chunks
@@ -95,15 +94,62 @@ def test_expanded_corpus_preserves_existing_benchmark_facts() -> None:
 
     assert "18 days of annual leave" in chunks["LEAVE-001#1"].text
     assert "$1,200" in chunks["LEARNING-001#1"].text
-    assert "more than $25" in chunks["EXPENSE-001#1"].text
-    assert "from $500 through $5,000" in chunks["PROCUREMENT-001#1"].text
+    assert "more than S$25" in chunks["EXPENSE-001#1"].text
     assert "first 60 calendar days" in chunks["FLEX-001#2"].text
+
+
+def test_corpus_v3_shape() -> None:
+    """Version 3 drops procurement and the 30-day rule, leaving 49 chunks."""
+    corpus = load_corpus()
+
+    assert corpus.version == "northstar-policies-v3"
+    assert len(corpus.chunks) == 49
+    expense = [c for c in corpus.chunks if c.document_id == "EXPENSE-001"]
+    assert [c.chunk_id for c in expense] == [f"EXPENSE-001#{n}" for n in range(1, 7)]
+    assert not [c for c in expense if "30 calendar days" in c.text]
+    assert {c.chunk_id for c in corpus.chunks if "30 calendar days" in c.text} == {
+        "CARE-001#2"
+    }
+    assert not {
+        chunk.document_id
+        for chunk in corpus.chunks
+        if chunk.document_id in {"PROCUREMENT-001", "VENDOR-001"}
+    }
+
+
+def test_enriched_rules_are_single_passages() -> None:
+    """Each checkable rule must be citable by its own passage ID."""
+    chunks = {chunk.chunk_id: chunk for chunk in load_corpus().chunks}
+    required_phrases = {
+        "SICK-001#3": "more than 2 consecutive working days",
+        "SICK-001#6": "registration number",
+        "SICK-001#8": "one calendar day after",
+        "SICK-001#9": "14 consecutive calendar days",
+        "EXPENSE-001#1": "more than S$25",
+        "EXPENSE-001#4": "Singapore dollars",
+        "EXPENSE-001#5": "more than S$500",
+        "TRAVEL-001#4": "S$40 per trip",
+    }
+
+    for chunk_id, phrase in required_phrases.items():
+        assert phrase in chunks[chunk_id].text, chunk_id
+
+
+def test_public_holidays_are_weekdays() -> None:
+    """Rule 4 must never rely on a holiday that already falls on a weekend."""
+    chunks = {chunk.chunk_id: chunk for chunk in load_corpus().chunks}
+    matches = re.findall(r"(\d{1,2}) ([A-Z][a-z]+) (\d{4})", chunks["SICK-001#5"].text)
+
+    assert len(matches) == 10
+    for day, month, year in matches:
+        parsed = datetime.strptime(f"{day} {month} {year}", "%d %B %Y")
+        assert parsed.weekday() < 5, f"{day} {month} {year}"
 
 
 def test_default_corpus_checksum_is_stable() -> None:
     """Unexpected corpus edits must be visible to future benchmark fixtures."""
     assert corpus_sha256(load_corpus()) == (
-        "6b7fe1276ee59acb85e0e5b539648c000823e35940496cd8f59e0869f48ddc3e"
+        "2a06110c8f5c6c7118a963fb6618a43fde45e5861514953e5a16bf3d96e27c94"
     )
 
 

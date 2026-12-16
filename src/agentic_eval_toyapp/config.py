@@ -7,6 +7,10 @@ from pathlib import Path
 from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# A message carries at most one attachment, so every review is about one file.
+# A session can still hold several uploaded files.
+MAX_ATTACHMENTS_PER_MESSAGE = 1
+
 
 class LogLevel(StrEnum):
     """Supported application log levels."""
@@ -56,7 +60,7 @@ class AppSettings(BaseSettings):
         populate_by_name=True,
     )
 
-    app_name: str = "Northstar Policy & Report Assistant"
+    app_name: str = "Northstar HR Assistant"
     host: str = "127.0.0.1"
     port: int = Field(default=8000, ge=1, le=65535)
     log_level: LogLevel = LogLevel.INFO
@@ -76,7 +80,10 @@ class AppSettings(BaseSettings):
     agent_max_searches: int = Field(default=2, ge=1)
     agent_mode: AgentMode = AgentMode.COORDINATOR
     coordinator_max_model_calls: int = Field(default=2, ge=1, le=4)
-    analysis_max_output_tokens: int = Field(default=16_384, ge=1, le=16_384)
+    transcription_max_output_tokens: int = Field(default=2_048, ge=256, le=8_192)
+    review_max_searches: int = Field(default=2, ge=1, le=3)
+    review_max_model_calls: int = Field(default=4, ge=2, le=5)
+    review_max_output_tokens: int = Field(default=4_096, ge=256, le=16_384)
     generation_provider: GenerationProviderKind = GenerationProviderKind.OPENAI
     generation_model: str = "gpt-5.6-luna"
     generation_model_revision: str = "provider-managed"
@@ -111,7 +118,6 @@ class AppSettings(BaseSettings):
     langfuse_project_url: str | None = None
     langfuse_environment: str = "development"
     langfuse_flush_on_turn: bool = True
-    langfuse_include_report_text: bool = False
     session_max_turns: int = Field(default=10, ge=1, le=100)
     session_idle_ttl_seconds: int = Field(default=30 * 24 * 60 * 60, ge=60)
     session_memory_budget_bytes: int = Field(default=768 * 1024 * 1024, ge=1)
@@ -131,14 +137,16 @@ class AppSettings(BaseSettings):
         le=60.0,
     )
     upload_max_bytes: int = Field(default=5 * 1024 * 1024, ge=1, le=50 * 1024 * 1024)
+    upload_max_image_bytes: int = Field(
+        default=12 * 1024 * 1024, ge=1, le=25 * 1024 * 1024
+    )
     upload_max_pdf_pages: int = Field(default=50, ge=1, le=1_000)
     upload_max_extracted_characters: int = Field(
         default=100_000,
         ge=1,
         le=1_000_000,
     )
-    upload_max_files_per_message: int = Field(default=1, ge=1, le=10)
-    upload_max_reports_per_session: int = Field(default=10, ge=1, le=100)
+    upload_max_files_per_session: int = Field(default=10, ge=1, le=100)
     report_load_concurrency: int = Field(default=4, ge=1)
     max_pending_turns: int = Field(default=128, ge=1)
     llm_max_requests_per_minute: int = Field(default=180, ge=1)

@@ -20,4 +20,4 @@ Include:
 
 ## Supported versions
 
-Northstar Policy & Report Assistant is in pre-release. Only the latest release receives security updates.
+Northstar HR Assistant is in pre-release. Only the latest release receives security updates.

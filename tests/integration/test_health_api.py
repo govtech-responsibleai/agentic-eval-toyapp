@@ -23,8 +23,8 @@ from agentic_eval_toyapp.config import (
 )
 from agentic_eval_toyapp.models import (
     AgentTurnResult,
+    AttachmentUploadResponse,
     ConversationMessage,
-    ReportUploadResponse,
     SessionResponse,
 )
 from agentic_eval_toyapp.reports import (
@@ -66,7 +66,7 @@ class _UnavailableReportStore(InMemoryReportStore):
 
     async def list_for_session(
         self, session_id: UUID
-    ) -> tuple[ReportUploadResponse, ...]:
+    ) -> tuple[AttachmentUploadResponse, ...]:
         del session_id
         raise ReportStoreUnavailableError("private Redis connection details")
 
@@ -117,7 +117,7 @@ def test_ready_reports_session_and_agent_dependencies() -> None:
             {
                 "name": "report_store",
                 "status": "pass",
-                "detail": "retains up to 10 complete reports per session",
+                "detail": "retains up to 10 complete files per session",
             },
             {
                 "name": "langfuse_tracing",
@@ -179,14 +179,14 @@ async def test_unavailable_report_store_fails_readiness_and_report_requests() ->
     assert readiness.json()["checks"][2] == {
         "name": "report_store",
         "status": "fail",
-        "detail": "configured report store is unavailable",
+        "detail": "configured file store is unavailable",
     }
 
     response = client.get(f"/api/v1/sessions/{session.session_id}/files")
     assert response.status_code == 503
     assert response.json() == {
-        "code": "report_store_unavailable",
-        "message": "The report store is temporarily unavailable.",
+        "code": "attachment_store_unavailable",
+        "message": "The file store is temporarily unavailable.",
     }
     assert "private" not in response.text
 
@@ -281,7 +281,7 @@ def test_default_startup_builds_the_coordinator(
     )
     with (
         patch(
-            "agentic_eval_toyapp.app._build_coordinator_agent",
+            "agentic_eval_toyapp.app.build_coordinator_agent",
             return_value=_IntrospectionAgent(),
         ) as build_coordinator,
         patch("agentic_eval_toyapp.app._build_rag_agent") as build_rag,
@@ -382,7 +382,8 @@ def test_coordinator_capabilities_advertise_multi_agent_tracing() -> None:
         "answer",
         "clarify",
         "route_rag",
-        "route_analysis",
+        "route_mc_review",
+        "route_expense_review",
     ]
 
 
@@ -402,7 +403,13 @@ def test_capabilities_advertise_only_operational_chat_features() -> None:
             "controlled_scenarios": False,
             "file_uploads": True,
         },
-        "actions": ["answer", "clarify", "route_rag", "route_analysis"],
+        "actions": [
+            "answer",
+            "clarify",
+            "route_rag",
+            "route_mc_review",
+            "route_expense_review",
+        ],
         "output_formats": ["application/json"],
     }
 
@@ -442,6 +449,7 @@ def test_openapi_contains_only_the_intended_application_routes() -> None:
         "/health",
         "/ready",
         "/api/v1/capabilities",
+        "/api/v1/policies",
         "/api/v1/sessions",
         "/api/v1/sessions/{session_id}",
         "/api/v1/sessions/{session_id}/export",
@@ -465,28 +473,32 @@ def test_default_factory_without_a_bound_limiter_fails_loudly() -> None:
 
 def test_coordinator_and_rag_agents_share_the_lifespan_limiter() -> None:
     """Both default agent modes must receive the one limiter the lifespan created."""
-    from agentic_eval_toyapp.app import (
-        _build_coordinator_agent,  # pyright: ignore[reportPrivateUsage]
-    )
+    from agentic_eval_toyapp.app import build_coordinator_agent
 
     settings = AppSettings(
         generation_provider=GenerationProviderKind.DETERMINISTIC,
         langfuse_enabled=False,
     )
     limiter = CapacityLimiter(1)
-    with patch("agentic_eval_toyapp.app._build_rag_agent") as build_rag:
-        build_rag.side_effect = RuntimeError("stop after capturing arguments")
-        with pytest.raises(RuntimeError, match="stop after capturing"):
-            _build_coordinator_agent(settings, limiter)
+    with (
+        patch("agentic_eval_toyapp.app._build_policy_retriever"),
+        patch("agentic_eval_toyapp.app._build_rag_agent") as build_rag,
+        patch("agentic_eval_toyapp.app.AsyncRetriever") as async_retriever,
+    ):
+        build_coordinator_agent(settings, limiter)
 
     assert build_rag.call_args.args[1] is limiter
+    # The review specialists search through the same single retrieval slot.
+    assert async_retriever.call_args.args[1] is limiter
 
 
 def test_lifespan_binds_a_single_slot_limiter_to_the_default_factory() -> None:
     """TestClient runs the lifespan, so the default factory sees one bound slot."""
     seen: list[CapacityLimiter] = []
 
-    def fake_build(_settings: AppSettings, limiter: CapacityLimiter) -> AgentRunner:
+    def fake_build(
+        _settings: AppSettings, limiter: CapacityLimiter, _shared_client: object
+    ) -> AgentRunner:
         seen.append(limiter)
         return _IntrospectionAgent()
 

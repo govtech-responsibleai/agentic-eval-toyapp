@@ -35,8 +35,11 @@ def live_retriever() -> Iterator[FaissRetriever]:
     ("query", "expected_document_id"),
     [
         ("Can someone who just joined work away from the office?", "FLEX-001"),
-        ("Do I need proof for a forty-dollar taxi ride?", "EXPENSE-001"),
-        ("Can I buy a nine-hundred-dollar item directly?", "PROCUREMENT-001"),
+        (
+            "What details does a receipt need to show for an expense claim?",
+            "EXPENSE-001",
+        ),
+        ("Do I need a manager sign-off for a large expense claim?", "EXPENSE-001"),
         (
             "What should I do if I think my account has been compromised?",
             "SECURITY-001",
@@ -71,8 +74,8 @@ def live_retriever() -> Iterator[FaissRetriever]:
             "SICK-001",
         ),
         (
-            "Can a supplier accessing company systems skip review for a cheap order?",
-            "VENDOR-001",
+            "Can I claim a restaurant bill that includes alcohol?",
+            "EXPENSE-001",
         ),
     ],
 )
@@ -90,6 +93,41 @@ def test_pinned_model_retrieves_expected_policy(
 
 @pytest.mark.live
 @pytest.mark.parametrize(
+    ("query", "top_k"),
+    [
+        ("When must my MC be issued?", 3),
+        ("Was my medical certificate issued too late?", 3),
+        # These are searches the live MC reviewer made on 10 December 2026,
+        # with the number of passages it asked for. Before SICK-001#8 was
+        # reworded to name the issue date, neither search returned it.
+        (
+            "Northstar Sick Leave Policy medical certificate requirements for "
+            "sick leave, including required practitioner details, issue date, "
+            "unfit period, and submission timing for absence 1 March 2027 to "
+            "3 March 2027",
+            8,
+        ),
+        (
+            "Northstar Sick Leave Policy medical certificate requirements "
+            "certificate issue date coverage period submission timing and "
+            "working days public holidays Singapore",
+            3,
+        ),
+    ],
+)
+def test_pinned_model_retrieves_the_mc_issue_date_rule(
+    live_retriever: FaissRetriever,
+    query: str,
+    top_k: int,
+) -> None:
+    """An MC review that asks about the issue date must get that rule back."""
+    results = live_retriever.search(query, top_k=top_k)
+
+    assert "SICK-001#8" in {result.chunk_id for result in results}
+
+
+@pytest.mark.live
+@pytest.mark.parametrize(
     ("query", "expected_chunk_ids"),
     [
         (
@@ -97,8 +135,8 @@ def test_pinned_model_retrieves_expected_policy(
             {"AI-001#1", "DATA-001#2"},
         ),
         (
-            "Does a security review replace two quotations for a $900 supplier?",
-            {"PROCUREMENT-001#1", "VENDOR-001#2"},
+            "Do I need a receipt for a S$30 taxi fare on a business trip?",
+            {"EXPENSE-001#1", "TRAVEL-001#4"},
         ),
         (
             "Can I use my learning budget for a gym membership?",
@@ -125,8 +163,8 @@ async def test_fifty_concurrent_real_searches_match_serial_results(
     """The single slot must serialise real searches without errors or drift."""
     queries = [
         "Can someone who just joined work away from the office?",
-        "Do I need proof for a forty-dollar taxi ride?",
-        "Can I buy a nine-hundred-dollar item directly?",
+        "What details does a receipt need to show for an expense claim?",
+        "Does a medical certificate have to show the clinic's name?",
         "What should I do if I think my account has been compromised?",
         "May I paste sensitive information into a public chatbot?",
     ] * 10

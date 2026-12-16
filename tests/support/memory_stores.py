@@ -10,10 +10,10 @@ from tests.support.fake_clock import FakeClock
 from agentic_eval_toyapp.models import (
     AgentTurnResult,
     AgentTurnStatus,
+    AttachmentMediaType,
     ClarifyAction,
     ConversationMessage,
     ConversationRole,
-    ReportMediaType,
     TerminationReason,
 )
 from agentic_eval_toyapp.reports import (
@@ -98,7 +98,7 @@ def text_report(size: int) -> ProcessedReport:
     content = b"x" * size
     return ProcessedReport(
         filename="report.txt",
-        media_type=ReportMediaType.TEXT,
+        media_type=AttachmentMediaType.TEXT,
         byte_size=size,
         original_bytes=content,
         extracted_text="x" * size,

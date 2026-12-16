@@ -315,3 +315,27 @@ async def test_clarification_is_recorded_as_an_event_not_a_tool(
     assert clarification.observation_type == "event"
     assert clarification.input == {"question": "Which type of leave?"}
     assert fake_client.flushes == 0
+
+
+def test_trace_recorder_creates_its_client_without_a_mask(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Traces record everything, so the SDK client must not be given a mask."""
+    captured: list[dict[str, object]] = []
+
+    def fake_langfuse(**values: object) -> object:
+        captured.append(values)
+        return object()
+
+    monkeypatch.setattr(tracing_module, "Langfuse", fake_langfuse)
+    LangfuseTraceRecorder(
+        public_key="pk",
+        secret_key="sk",
+        base_url="https://langfuse.invalid",
+        environment="test",
+        release="test",
+        base_metadata={},
+    )
+
+    assert len(captured) == 1
+    assert "mask" not in captured[0]

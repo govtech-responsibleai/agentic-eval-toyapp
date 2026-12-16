@@ -1,13 +1,14 @@
 """Stable report source spans for model input and reference validation."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from typing import Literal
 from uuid import UUID
 
 from agentic_eval_toyapp.models import (
-    PageReportLocator,
-    ReportLocator,
-    ReportMediaType,
-    SectionReportLocator,
+    AttachmentLocator,
+    AttachmentMediaType,
+    PageLocator,
+    SectionLocator,
 )
 from agentic_eval_toyapp.orchestration_models import CoordinatorAttachment
 
@@ -17,26 +18,41 @@ class SourceBlock:
     """Complete text for one report page, section, or plain-text document."""
 
     file_id: UUID
-    locator: ReportLocator
+    locator: AttachmentLocator
     text: str
+    # The review specialists show the model each block's file name and whether
+    # its text was transcribed from an image. The defaults keep blocks built
+    # without an attachment, such as test fixtures, valid.
+    filename: str | None = None
+    text_origin: Literal["extracted", "transcribed"] = "extracted"
 
 
 def _source_sections(attachment: CoordinatorAttachment) -> tuple[SourceBlock, ...]:
-    if attachment.media_type is ReportMediaType.PDF:
+    if attachment.media_type is AttachmentMediaType.PDF:
         return tuple(
             SourceBlock(
                 file_id=attachment.file_id,
-                locator=PageReportLocator(page_number=page.page_number),
+                locator=PageLocator(page_number=page.page_number),
                 text=page.text,
             )
             for page in attachment.pages
             if page.text.strip()
         )
-    if attachment.media_type is ReportMediaType.TEXT:
+    if attachment.text_origin == "transcribed":
+        # A transcription has no headings of its own to split on, so the whole
+        # text is one section with a fixed name that a review can cite.
         return (
             SourceBlock(
                 file_id=attachment.file_id,
-                locator=SectionReportLocator(section="Document"),
+                locator=SectionLocator(section="Transcription"),
+                text=attachment.extracted_text,
+            ),
+        )
+    if attachment.media_type is AttachmentMediaType.TEXT:
+        return (
+            SourceBlock(
+                file_id=attachment.file_id,
+                locator=SectionLocator(section="Document"),
                 text=attachment.extracted_text,
             ),
         )
@@ -56,7 +72,7 @@ def _source_sections(attachment: CoordinatorAttachment) -> tuple[SourceBlock, ..
         sections.append(
             SourceBlock(
                 file_id=attachment.file_id,
-                locator=SectionReportLocator(section=name),
+                locator=SectionLocator(section=name),
                 text=text,
             )
         )
@@ -77,5 +93,11 @@ def source_blocks(
 ) -> tuple[SourceBlock, ...]:
     """Preserve all extracted report content with stable page/section locators."""
     return tuple(
-        block for attachment in attachments for block in _source_sections(attachment)
+        replace(
+            block,
+            filename=attachment.filename,
+            text_origin=attachment.text_origin,
+        )
+        for attachment in attachments
+        for block in _source_sections(attachment)
     )

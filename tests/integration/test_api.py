@@ -1,24 +1,25 @@
 """End-to-end tests for the request/response versioned chat API."""
 
+import asyncio
 import hashlib
 import logging
-from collections.abc import Callable, Sequence
+import threading
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager
 from datetime import date
+from io import BytesIO
 from typing import cast
 from uuid import UUID, uuid4
 
 import pytest
 from anyio import CapacityLimiter
-from httpx2 import Client, Response
+from httpx2 import ASGITransport, AsyncClient, Client, Response
+from pypdf import PdfWriter
 from starlette.testclient import TestClient
 from tests.support.fake_clock import FakeClock
+from tests.support.images import ImageFormat, make_image
 
 from agentic_eval_toyapp.agent import RagAgent, RagSpecialistAdapter
-from agentic_eval_toyapp.analysis import (
-    DeterministicAnalysisGenerationProvider,
-    ReportAnalysisAgent,
-    load_analysis_prompt,
-)
 from agentic_eval_toyapp.app import AgentInitialisationError, create_app
 from agentic_eval_toyapp.config import AgentMode, AppSettings, GenerationProviderKind
 from agentic_eval_toyapp.coordinator import (
@@ -28,6 +29,8 @@ from agentic_eval_toyapp.coordinator import (
     load_coordinator_prompt,
 )
 from agentic_eval_toyapp.demo import load_demos
+from agentic_eval_toyapp.diagnostics import CompletionDiagnostics
+from agentic_eval_toyapp.images import NormalisedImage
 from agentic_eval_toyapp.models import (
     AgentAction,
     AgentActionKind,
@@ -42,19 +45,32 @@ from agentic_eval_toyapp.models import (
     SearchAction,
     TerminationReason,
 )
-from agentic_eval_toyapp.orchestration_models import CoordinatorRouteRagAction
+from agentic_eval_toyapp.orchestration_models import (
+    CoordinatorAnswerAction,
+    CoordinatorRouteRagAction,
+)
 from agentic_eval_toyapp.providers import (
     ExtractiveGenerationProvider,
     GenerationProviderError,
+    InvalidGenerationActionError,
     ScriptedGenerationProvider,
 )
-from agentic_eval_toyapp.reports import StoredReport
+from agentic_eval_toyapp.reports import ReportProcessor, StoredReport
 from agentic_eval_toyapp.retrieval import AsyncRetriever
+from agentic_eval_toyapp.review import (
+    EXPENSE_REVIEW_PROFILE,
+    MC_REVIEW_PROFILE,
+    DeterministicReviewGenerationProvider,
+    ReviewAgent,
+    ReviewProfile,
+    load_review_prompt,
+)
 from agentic_eval_toyapp.session_memory import (
     SESSION_ALLOWANCE_BYTES,
     SessionMemoryLedger,
 )
 from agentic_eval_toyapp.sessions import AgentRunner, InMemorySessionStore
+from agentic_eval_toyapp.transcription import ScriptedImageTranscriber, Transcription
 
 
 class _PolicyRetriever:
@@ -145,13 +161,36 @@ def _build_coordinator(retriever: _PolicyRetriever | None = None) -> Coordinator
     )
 
 
+def _build_review_agent(
+    profile: ReviewProfile, retriever: AsyncRetriever
+) -> ReviewAgent:
+    return ReviewAgent(
+        profile=profile,
+        provider=DeterministicReviewGenerationProvider(profile),
+        retriever=retriever,
+        system_prompt=load_review_prompt(profile),
+    )
+
+
+def _build_review_coordinator(retriever: _PolicyRetriever) -> CoordinatorAgent:
+    """Wire both review specialists to one shared searcher, as the app does."""
+    shared = AsyncRetriever(retriever, CapacityLimiter(1))
+    return CoordinatorAgent(
+        provider=DeterministicCoordinatorGenerationProvider(),
+        system_prompt=load_coordinator_prompt(),
+        rag_specialist=RagSpecialistAdapter(_build_agent(retriever)),
+        mc_review_specialist=_build_review_agent(MC_REVIEW_PROFILE, shared),
+        expense_review_specialist=_build_review_agent(EXPENSE_REVIEW_PROFILE, shared),
+    )
+
+
 def _build_client(
     *,
     agent: AgentRunner | None = None,
     agent_factory: Callable[[], AgentRunner] | None = None,
     max_turns: int = 10,
 ) -> Client:
-    settings = AppSettings(session_max_turns=max_turns)
+    settings = AppSettings(session_max_turns=max_turns, langfuse_enabled=False)
     application = create_app(
         settings,
         session_store=InMemorySessionStore(max_turns=max_turns),
@@ -213,7 +252,7 @@ def test_session_message_and_snapshot_flow_uses_the_rag_agent() -> None:
         "validation_findings",
         "model_actions",
         "execution_steps",
-        "report_references",
+        "rule_results",
         "termination_reason",
         "model_calls",
         "searches",
@@ -221,7 +260,7 @@ def test_session_message_and_snapshot_flow_uses_the_rag_agent() -> None:
     assert "18 days" in payload["result"]["message"]
     assert retriever.queries == ["How much annual leave do employees receive?"]
     assert payload["result"]["execution_steps"] == []
-    assert payload["result"]["report_references"] == []
+    assert "attachment_references" not in payload["result"]
 
     snapshot: Response = client.get(f"/api/v1/sessions/{session_id}")
     assert snapshot.status_code == 200
@@ -260,6 +299,7 @@ def test_report_upload_is_separate_from_message_submission() -> None:
         "extracted_text_length": len(content.decode()),
         "sha256": hashlib.sha256(content).hexdigest(),
         "page_count": None,
+        "transcribed": False,
     }
     assert agent.calls == 0
     assert client.get(f"/api/v1/sessions/{session_id}").json() == {
@@ -308,7 +348,7 @@ def test_report_list_and_delete_are_session_scoped_and_do_not_run_agent() -> Non
     )
     assert (
         client.delete(f"/api/v1/sessions/{owner}/files/{uuid4()}").json()["code"]
-        == "report_not_found"
+        == "attachment_not_found"
     )
     deleted = client.delete(f"/api/v1/sessions/{owner}/files/{first['file_id']}")
     assert deleted.status_code == 204
@@ -389,7 +429,7 @@ def test_deleting_used_report_preserves_prior_public_turn() -> None:
     assert agent.report_ids == [(file_id,)]
 
 
-def test_report_references_are_isolated_by_session(
+def test_attachment_references_are_isolated_by_session(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Missing and cross-session IDs must fail before agent execution or history."""
@@ -413,12 +453,12 @@ def test_report_references_are_isolated_by_session(
             )
 
             assert response.status_code == 404
-            assert response.json()["code"] == "report_not_found"
+            assert response.json()["code"] == "attachment_not_found"
 
     assert retriever.queries == []
     assert client.get(f"/api/v1/sessions/{owner_id}").json()["messages"] == []
     assert client.get(f"/api/v1/sessions/{other_id}").json()["messages"] == []
-    assert caplog.text.count("code=report_not_found") == 2
+    assert caplog.text.count("code=attachment_not_found") == 2
     assert "Private finding" not in caplog.text
 
 
@@ -444,12 +484,12 @@ def test_report_endpoint_returns_stable_public_validation_errors(
         (
             ("report.pdf", b"%PDF-bad", "application/pdf"),
             422,
-            "report_processing_failed",
+            "attachment_processing_failed",
         ),
         (
             ("report.txt", b"123456789", "text/plain"),
             413,
-            "report_too_large",
+            "attachment_too_large",
         ),
     )
 
@@ -488,30 +528,21 @@ def test_report_limits_and_invalid_session_fail_before_agent_execution(
             f"/api/v1/sessions/{session_id}/messages",
             json={
                 "message": "Use these reports",
-                "file_ids": [str(uuid4()), str(uuid4())],
+                "file_ids": [str(uuid4()) for _ in range(2)],
             },
         )
-    duplicate = client.post(
-        f"/api/v1/sessions/{session_id}/messages",
-        json={
-            "message": "Use this report",
-            "file_ids": ["00000000-0000-0000-0000-000000000001"] * 2,
-        },
-    )
     unknown_session = client.post(
         f"/api/v1/sessions/{uuid4()}/files",
         files={"file": ("report.txt", b"Finding", "text/plain")},
     )
 
     assert too_many.status_code == 422
-    assert too_many.json()["code"] == "too_many_report_files"
-    assert duplicate.status_code == 422
-    assert duplicate.json()["code"] == "invalid_request"
+    assert too_many.json()["code"] == "too_many_attachments"
     assert unknown_session.status_code == 404
     assert unknown_session.json()["code"] == "session_not_found"
     assert retriever.queries == []
     assert client.get(f"/api/v1/sessions/{session_id}").json()["messages"] == []
-    assert "code=too_many_report_files" in caplog.text
+    assert "code=too_many_attachments" in caplog.text
 
 
 def test_opt_in_coordinator_mode_delegates_policy_turns_to_rag() -> None:
@@ -547,10 +578,10 @@ def test_opt_in_coordinator_mode_delegates_policy_turns_to_rag() -> None:
                 )
             },
         ).json()
-        analysis = client.post(
+        review = client.post(
             f"/api/v1/sessions/{session_id}/messages",
             json={
-                "message": "Summarise the main findings.",
+                "message": "Please check this MC meets the policy.",
                 "file_ids": [uploaded["file_id"]],
             },
         )
@@ -577,41 +608,48 @@ def test_opt_in_coordinator_mode_delegates_policy_turns_to_rag() -> None:
         ("coordinator", "return_response"),
     ]
     assert retriever.queries == ["How many annual leave days do employees receive?"]
-    assert analysis.json()["result"]["termination_reason"] == ("specialist_unavailable")
-    assert analysis.json()["result"]["execution_steps"][-1]["action"] == (
-        "route_analysis"
+    assert review.json()["result"]["termination_reason"] == "specialist_unavailable"
+    assert review.json()["result"]["execution_steps"][-1]["action"] == (
+        "route_mc_review"
     )
 
 
-def test_coordinator_analysis_uses_uploaded_report_only_after_message_send() -> None:
-    """The normal API should route a submitted report and return typed evidence."""
-    coordinator = CoordinatorAgent(
-        provider=DeterministicCoordinatorGenerationProvider(),
-        system_prompt=load_coordinator_prompt(),
-        analysis_specialist=ReportAnalysisAgent(
-            provider=DeterministicAnalysisGenerationProvider(),
-            system_prompt=load_analysis_prompt(),
-        ),
-    )
-    client = _build_client(agent=coordinator)
+def test_capabilities_list_review_actions() -> None:
+    client = _build_client(agent=_CountingAgent())
+
+    actions = client.get("/api/v1/capabilities").json()["actions"]
+
+    assert actions == [
+        "answer",
+        "clarify",
+        "route_rag",
+        "route_mc_review",
+        "route_expense_review",
+    ]
+
+
+def test_mc_review_turn_end_to_end_deterministic() -> None:
+    """An uploaded MC reaches the MC reviewer only after the message is sent."""
+    retriever = _PolicyRetriever()
+    client = _build_client(agent=_build_review_coordinator(retriever))
     session_id = client.post("/api/v1/sessions").json()["session_id"]
     uploaded = client.post(
         f"/api/v1/sessions/{session_id}/files",
         files={
             "file": (
-                "quarterly.md",
-                b"# Findings\nRevenue rose 18%.\n# Limitation\nSingapore only.",
-                "text/markdown",
+                "mc.txt",
+                b"Medical certificate. Patient unfit for duty for 2 days.",
+                "text/plain",
             )
         },
     )
     assert uploaded.status_code == 201
-    assert client.get(f"/api/v1/sessions/{session_id}").json()["messages"] == []
+    assert retriever.queries == []
 
     response = client.post(
         f"/api/v1/sessions/{session_id}/messages",
         json={
-            "message": "Summarise the main findings and limitation.",
+            "message": "Please check this MC meets the policy",
             "file_ids": [uploaded.json()["file_id"]],
         },
     )
@@ -619,21 +657,44 @@ def test_coordinator_analysis_uses_uploaded_report_only_after_message_send() -> 
     assert response.status_code == 200
     result = response.json()["result"]
     assert result["status"] == "answered"
-    assert result["model_calls"] == 2
-    assert result["searches"] == 0
-    assert result["citations"] == []
-    assert result["retrieved_chunks"] == []
-    assert {item["locator"]["section"] for item in result["report_references"]} == {
-        "Findings",
-        "Limitation",
-    }
-    assert [(step["agent"], step["action"]) for step in result["execution_steps"]] == [
-        ("coordinator", "inspect_input"),
-        ("coordinator", "route_analysis"),
-        ("analysis", "inspect_content"),
-        ("analysis", "answer"),
-        ("coordinator", "return_response"),
+    assert result["rule_results"]
+    retrieved_ids = {chunk["chunk_id"] for chunk in result["retrieved_chunks"]}
+    assert set(result["citations"]) <= retrieved_ids
+    assert {rule["rule"] for rule in result["rule_results"]} <= retrieved_ids
+    assert retriever.queries == [MC_REVIEW_PROFILE.deterministic_query]
+    agents = [step["agent"] for step in result["execution_steps"]]
+    assert "mc_review" in agents
+    assert "analysis" not in agents
+    assert [(step["agent"], step["action"]) for step in result["execution_steps"]][
+        :2
+    ] == [("coordinator", "inspect_input"), ("coordinator", "route_mc_review")]
+
+
+def test_message_accepts_one_attachment() -> None:
+    agent = _CountingAgent()
+    client = _build_client(agent=agent)
+    session_id = client.post("/api/v1/sessions").json()["session_id"]
+    file_ids = [
+        client.post(
+            f"/api/v1/sessions/{session_id}/files",
+            files={"file": (f"receipt-{index}.txt", b"Taxi $12", "text/plain")},
+        ).json()["file_id"]
+        for index in range(2)
     ]
+
+    too_many = client.post(
+        f"/api/v1/sessions/{session_id}/messages",
+        json={"message": "Check my receipt", "file_ids": file_ids},
+    )
+    accepted = client.post(
+        f"/api/v1/sessions/{session_id}/messages",
+        json={"message": "Check my receipt", "file_ids": file_ids[:1]},
+    )
+
+    assert too_many.status_code == 422
+    assert too_many.json()["code"] == "too_many_attachments"
+    assert accepted.status_code == 200
+    assert agent.report_ids == [tuple(file_ids[:1])]
 
 
 def test_file_derived_policy_task_uses_only_corpus_evidence() -> None:
@@ -1305,3 +1366,589 @@ def test_idle_session_expires_through_the_api() -> None:
     ):
         assert response.status_code == 404
         assert response.json()["code"] == "session_not_found"
+
+
+def test_openapi_uses_attachment_schema_names() -> None:
+    """The OpenAPI schema names the upload and reference models as attachments."""
+    application = create_app(AppSettings(), session_store=InMemorySessionStore())
+
+    schemas = application.openapi()["components"]["schemas"]
+
+    assert "AttachmentUploadResponse" in schemas
+    assert "AttachmentReference" in schemas
+    assert not [name for name in schemas if name.startswith("Report")]
+
+
+def test_missing_attachment_error_code() -> None:
+    """An unknown file ID in a message returns the attachment error code."""
+    client = _build_client(agent=_CountingAgent())
+    session_id = client.post("/api/v1/sessions").json()["session_id"]
+
+    response: Response = client.post(
+        f"/api/v1/sessions/{session_id}/messages",
+        json={"message": "Use the file", "file_ids": [str(uuid4())]},
+    )
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "attachment_not_found"
+
+
+def _image_client(
+    transcriber: ScriptedImageTranscriber,
+    *,
+    agent: AgentRunner | None = None,
+) -> Client:
+    application = create_app(
+        AppSettings(langfuse_enabled=False),
+        session_store=InMemorySessionStore(),
+        agent=agent or _CountingAgent(),
+        transcriber=transcriber,
+    )
+    return cast(Client, TestClient(application))
+
+
+def _upload_image(
+    client: Client,
+    session_id: str,
+    *,
+    filename: str = "receipt.png",
+    media_type: str = "image/png",
+    fmt: ImageFormat = "PNG",
+) -> Response:
+    return client.post(
+        f"/api/v1/sessions/{session_id}/files",
+        files={"file": (filename, make_image("Total: $12.50", fmt), media_type)},
+    )
+
+
+def test_image_upload_stores_transcription() -> None:
+    """An image is transcribed once and then reaches the coordinator as text."""
+    transcriber = ScriptedImageTranscriber(
+        [Transcription(legible=True, text="Northstar receipt\nTotal: $12.50")]
+    )
+    provider = ScriptedCoordinatorGenerationProvider(
+        [CoordinatorAnswerAction(markdown="The receipt total is $12.50.")]
+    )
+    coordinator = CoordinatorAgent(
+        provider=provider, system_prompt=load_coordinator_prompt()
+    )
+    client = _image_client(transcriber, agent=coordinator)
+    session_id = client.post("/api/v1/sessions").json()["session_id"]
+
+    uploaded = _upload_image(client, session_id)
+
+    assert uploaded.status_code == 201
+    payload = uploaded.json()
+    assert payload["transcribed"] is True
+    assert payload["media_type"] == "image/jpeg"
+    assert payload["filename"] == "receipt.png"
+    assert payload["page_count"] is None
+    assert payload["extracted_text_length"] == len("Northstar receipt\nTotal: $12.50")
+    assert transcriber.filenames == ("receipt.png",)
+    assert client.get(f"/api/v1/sessions/{session_id}/files").json() == {
+        "files": [payload]
+    }
+
+    answered = client.post(
+        f"/api/v1/sessions/{session_id}/messages",
+        json={"message": "What is the total?", "file_ids": [payload["file_id"]]},
+    )
+
+    assert answered.status_code == 200
+    (attachment,) = provider.requests[0].attachments
+    assert attachment.extracted_text == "Northstar receipt\nTotal: $12.50"
+    assert attachment.text_origin == "transcribed"
+    assert attachment.media_type.value == "image/jpeg"
+    assert transcriber.filenames == ("receipt.png",)
+
+
+def test_illegible_image_is_rejected_and_not_stored() -> None:
+    transcriber = ScriptedImageTranscriber([Transcription(legible=False, text="")])
+    client = _image_client(transcriber)
+    session_id = client.post("/api/v1/sessions").json()["session_id"]
+
+    response = _upload_image(
+        client, session_id, filename="blurry.jpg", media_type="image/jpeg", fmt="JPEG"
+    )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "attachment_unreadable"
+    assert client.get(f"/api/v1/sessions/{session_id}/files").json() == {"files": []}
+
+
+def test_heic_upload_asks_for_jpeg_or_png() -> None:
+    transcriber = ScriptedImageTranscriber([])
+    client = _image_client(transcriber)
+    session_id = client.post("/api/v1/sessions").json()["session_id"]
+
+    response = client.post(
+        f"/api/v1/sessions/{session_id}/files",
+        files={"file": ("IMG_0001.heic", b"any bytes at all", "image/heic")},
+    )
+
+    assert response.status_code == 415
+    assert response.json()["code"] == "unsupported_file_type"
+    assert "JPEG or PNG" in response.json()["message"]
+    assert transcriber.filenames == ()
+
+
+def test_oversized_image_is_refused_before_transcription() -> None:
+    transcriber = ScriptedImageTranscriber([])
+    application = create_app(
+        AppSettings(upload_max_image_bytes=64, langfuse_enabled=False),
+        session_store=InMemorySessionStore(),
+        agent=_CountingAgent(),
+        transcriber=transcriber,
+    )
+    client = cast(Client, TestClient(application))
+    session_id = client.post("/api/v1/sessions").json()["session_id"]
+
+    response = _upload_image(client, session_id)
+
+    assert response.status_code == 413
+    assert response.json()["code"] == "attachment_too_large"
+    assert transcriber.filenames == ()
+
+
+class _GatedTurnAgent:
+    """Hold one message turn open so its admission slot stays taken."""
+
+    def __init__(self) -> None:
+        self.entered = asyncio.Event()
+        self.gate = asyncio.Event()
+
+    async def run(
+        self,
+        user_message: str,
+        *,
+        history: Sequence[ConversationMessage] = (),
+        session_id: str | None = None,
+        reports: Sequence[StoredReport] = (),
+    ) -> AgentTurnResult:
+        del history, session_id, reports
+        self.entered.set()
+        await self.gate.wait()
+        question = f"Clarify: {user_message}"
+        return AgentTurnResult(
+            status=AgentTurnStatus.CLARIFICATION_REQUIRED,
+            message=question,
+            termination_reason=TerminationReason.CLARIFICATION_REQUIRED,
+            model_calls=1,
+            searches=0,
+            model_actions=(ClarifyAction(question=question),),
+        )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("case", "status_code", "code"),
+    [
+        ("admission_full", 503, "server_busy"),
+        ("provider_error", 503, "transcription_unavailable"),
+    ],
+)
+async def test_transcription_failure_stores_nothing(
+    case: str, status_code: int, code: str
+) -> None:
+    """When transcription cannot run, the upload fails and leaves no file behind."""
+    agent = _GatedTurnAgent()
+    transcriber = ScriptedImageTranscriber(
+        [GenerationProviderError("private gateway detail")]
+    )
+    application = create_app(
+        AppSettings(max_pending_turns=1, langfuse_enabled=False),
+        session_store=InMemorySessionStore(),
+        agent=agent,
+        transcriber=transcriber,
+    )
+    async with AsyncClient(
+        transport=ASGITransport(app=application, raise_app_exceptions=False),
+        base_url="http://testserver",
+    ) as client:
+        session_id = (await client.post("/api/v1/sessions")).json()["session_id"]
+        held: asyncio.Future[Response] | None = None
+        if case == "admission_full":
+            held = asyncio.ensure_future(
+                client.post(
+                    f"/api/v1/sessions/{session_id}/messages",
+                    json={"message": "Hold the only slot"},
+                )
+            )
+            await asyncio.wait_for(agent.entered.wait(), 5.0)
+
+        response = await client.post(
+            f"/api/v1/sessions/{session_id}/files",
+            files={"file": ("receipt.png", make_image(), "image/png")},
+        )
+        listed = (await client.get(f"/api/v1/sessions/{session_id}/files")).json()
+
+        agent.gate.set()
+        if held is not None:
+            assert (await asyncio.wait_for(held, 5.0)).status_code == 200
+
+    assert response.status_code == status_code
+    assert response.json()["code"] == code
+    assert "private gateway detail" not in response.text
+    assert listed == {"files": []}
+    if case == "admission_full":
+        assert response.headers["Retry-After"] == "10"
+        assert transcriber.filenames == ()
+    else:
+        assert transcriber.filenames == ("receipt.png",)
+
+
+@pytest.mark.anyio
+async def test_transcription_releases_the_admission_slot() -> None:
+    """A finished upload, successful or not, frees its slot for the next request."""
+    transcriber = ScriptedImageTranscriber(
+        [
+            GenerationProviderError("first fails"),
+            Transcription(legible=True, text="Second works"),
+        ]
+    )
+    application = create_app(
+        AppSettings(max_pending_turns=1, langfuse_enabled=False),
+        session_store=InMemorySessionStore(),
+        agent=_CountingAgent(),
+        transcriber=transcriber,
+    )
+    async with AsyncClient(
+        transport=ASGITransport(app=application, raise_app_exceptions=False),
+        base_url="http://testserver",
+    ) as client:
+        session_id = (await client.post("/api/v1/sessions")).json()["session_id"]
+        first = await client.post(
+            f"/api/v1/sessions/{session_id}/files",
+            files={"file": ("a.png", make_image(), "image/png")},
+        )
+        second = await client.post(
+            f"/api/v1/sessions/{session_id}/files",
+            files={"file": ("b.png", make_image(), "image/png")},
+        )
+        message = await client.post(
+            f"/api/v1/sessions/{session_id}/messages", json={"message": "Hello"}
+        )
+
+    assert first.status_code == 503
+    assert second.status_code == 201
+    assert message.status_code == 200
+
+
+def test_text_upload_never_calls_transcriber() -> None:
+    transcriber = ScriptedImageTranscriber([])
+    client = _image_client(transcriber)
+    session_id = client.post("/api/v1/sessions").json()["session_id"]
+
+    uploaded = client.post(
+        f"/api/v1/sessions/{session_id}/files",
+        files={"file": ("notes.md", b"# Notes\nNothing to see.", "text/markdown")},
+    )
+
+    assert uploaded.status_code == 201
+    assert uploaded.json()["transcribed"] is False
+    assert transcriber.filenames == ()
+
+
+def test_deterministic_mode_transcribes_without_any_model_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The default transcriber in deterministic mode never builds an OpenAI client."""
+
+    def fail_if_built(**values: object) -> None:
+        raise AssertionError("deterministic mode must not build an OpenAI client")
+
+    monkeypatch.setattr(
+        "agentic_eval_toyapp.app.OpenAICompatibleChatClient", fail_if_built
+    )
+    application = create_app(
+        AppSettings(
+            generation_provider=GenerationProviderKind.DETERMINISTIC,
+            langfuse_enabled=False,
+        ),
+        session_store=InMemorySessionStore(),
+        agent=_CountingAgent(),
+    )
+    client = cast(Client, TestClient(application))
+    session_id = client.post("/api/v1/sessions").json()["session_id"]
+
+    uploaded = _upload_image(client, session_id)
+
+    assert uploaded.status_code == 201
+    assert uploaded.json()["extracted_text_length"] == len(
+        "Deterministic transcription of receipt.png."
+    )
+
+
+class _RecordingTranscriptionTrace:
+    def __init__(self, outcomes: list[str]) -> None:
+        self._outcomes = outcomes
+
+    def complete(self, t: Transcription) -> None:
+        self._outcomes.append(f"complete:{t.text}")
+
+    def fail(self, code: str) -> None:
+        self._outcomes.append(f"fail:{code}")
+
+
+class _RecordingTranscriptionRecorder:
+    def __init__(self) -> None:
+        self.started: list[tuple[UUID, str]] = []
+        self.outcomes: list[str] = []
+
+    @contextmanager
+    def start(
+        self, session_id: UUID, filename: str
+    ) -> Generator[_RecordingTranscriptionTrace]:
+        self.started.append((session_id, filename))
+        yield _RecordingTranscriptionTrace(self.outcomes)
+
+
+def test_transcription_trace_uses_the_upload_session() -> None:
+    """Each transcription opens one trace under the session that uploaded it."""
+    recorder = _RecordingTranscriptionRecorder()
+    application = create_app(
+        AppSettings(langfuse_enabled=False),
+        session_store=InMemorySessionStore(),
+        agent=_CountingAgent(),
+        transcriber=ScriptedImageTranscriber(
+            [
+                Transcription(legible=True, text="Total: $12.50"),
+                GenerationProviderError("gateway down"),
+            ]
+        ),
+        transcription_trace_recorder=recorder,
+    )
+    client = cast(Client, TestClient(application))
+    session_id = client.post("/api/v1/sessions").json()["session_id"]
+
+    assert _upload_image(client, session_id, filename="a.png").status_code == 201
+    assert _upload_image(client, session_id, filename="b.png").status_code == 503
+
+    assert recorder.started == [
+        (UUID(session_id), "a.png"),
+        (UUID(session_id), "b.png"),
+    ]
+    assert recorder.outcomes == [
+        "complete:Total: $12.50",
+        "fail:transcription_unavailable",
+    ]
+
+
+class _OverwritingTranscriptionRecorder:
+    """Behave like the Langfuse recorder, which marks any escaping error."""
+
+    def __init__(self) -> None:
+        self.statuses: list[str] = []
+
+    @contextmanager
+    def start(
+        self, session_id: UUID, filename: str
+    ) -> Generator[_RecordingTranscriptionTrace]:
+        del session_id, filename
+        try:
+            yield _RecordingTranscriptionTrace(self.statuses)
+        except Exception:
+            self.statuses.append("unhandled_transcription_error")
+            raise
+
+
+def test_failed_transcription_keeps_its_own_trace_status() -> None:
+    """The trace of a failed transcription must not end as an unhandled error."""
+    recorder = _OverwritingTranscriptionRecorder()
+    application = create_app(
+        AppSettings(langfuse_enabled=False),
+        session_store=InMemorySessionStore(),
+        agent=_CountingAgent(),
+        transcriber=ScriptedImageTranscriber([GenerationProviderError("down")]),
+        transcription_trace_recorder=recorder,
+    )
+    client = cast(Client, TestClient(application))
+    session_id = client.post("/api/v1/sessions").json()["session_id"]
+
+    response = _upload_image(client, session_id)
+
+    assert response.status_code == 503
+    assert recorder.statuses == ["fail:transcription_unavailable"]
+
+
+class _DecodeCountingProcessor(ReportProcessor):
+    """Count how many images reach the decoder."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            max_bytes=5_000, max_pdf_pages=5, max_extracted_characters=1_000
+        )
+        self.decoded = 0
+
+    def prepare_image(
+        self, *, filename: str, media_type: str, content: bytes
+    ) -> NormalisedImage:
+        self.decoded += 1
+        return super().prepare_image(
+            filename=filename, media_type=media_type, content=content
+        )
+
+
+def test_full_session_refuses_an_image_before_decoding_or_a_model_call() -> None:
+    """A session at its file limit returns 409 before the decode slot or a model call."""
+    transcriber = ScriptedImageTranscriber(
+        [Transcription(legible=True, text="First receipt")]
+    )
+    processor = _DecodeCountingProcessor()
+    application = create_app(
+        AppSettings(upload_max_files_per_session=1, langfuse_enabled=False),
+        session_store=InMemorySessionStore(),
+        agent=_CountingAgent(),
+        transcriber=transcriber,
+        report_processor=processor,
+    )
+    client = cast(Client, TestClient(application))
+    session_id = client.post("/api/v1/sessions").json()["session_id"]
+    assert _upload_image(client, session_id, filename="a.png").status_code == 201
+    assert transcriber.filenames == ("a.png",)
+    assert processor.decoded == 1
+
+    response = _upload_image(client, session_id, filename="b.png")
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "attachment_capacity_reached"
+    assert transcriber.filenames == ("a.png",)
+    assert processor.decoded == 1
+
+
+@pytest.mark.parametrize(
+    ("finish_reason", "expects_too_much_text"), [("length", True), ("stop", False)]
+)
+def test_truncated_transcription_says_the_image_may_hold_too_much_text(
+    finish_reason: str, expects_too_much_text: bool
+) -> None:
+    """A reply cut off at the token limit would fail again, so retrying is not advised."""
+    transcriber = ScriptedImageTranscriber(
+        [
+            InvalidGenerationActionError(
+                "invalid transcription",
+                code="invalid_schema",
+                completion=CompletionDiagnostics(finish_reason=finish_reason),
+            )
+        ]
+    )
+    client = _image_client(transcriber)
+    session_id = client.post("/api/v1/sessions").json()["session_id"]
+
+    response = _upload_image(client, session_id)
+
+    assert response.status_code == 503
+    assert response.json()["code"] == "transcription_unavailable"
+    message = response.json()["message"]
+    assert ("too much text" in message) is expects_too_much_text
+    assert ("Retry the upload" in message) is not expects_too_much_text
+
+
+def test_scanned_pdf_suggests_a_photo_or_screenshot() -> None:
+    """A PDF with no extractable text points the user to the image upload path."""
+    writer = PdfWriter()
+    writer.add_blank_page(width=612, height=792)
+    buffer = BytesIO()
+    writer.write(buffer)
+    client = _build_client(agent=_CountingAgent())
+    session_id = client.post("/api/v1/sessions").json()["session_id"]
+
+    response = client.post(
+        f"/api/v1/sessions/{session_id}/files",
+        files={"file": ("scan.pdf", buffer.getvalue(), "application/pdf")},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "attachment_processing_failed"
+    assert "photo or screenshot" in response.json()["message"]
+    assert client.get(f"/api/v1/sessions/{session_id}/files").json() == {"files": []}
+
+
+def test_a_malformed_pdf_keeps_the_generic_processing_message() -> None:
+    client = _build_client(agent=_CountingAgent())
+    session_id = client.post("/api/v1/sessions").json()["session_id"]
+
+    response = client.post(
+        f"/api/v1/sessions/{session_id}/files",
+        files={"file": ("broken.pdf", b"%PDF-broken", "application/pdf")},
+    )
+
+    assert response.json() == {
+        "code": "attachment_processing_failed",
+        "message": "The uploaded file could not be processed.",
+    }
+
+
+class _BlockingImageProcessor(ReportProcessor):
+    """Hold every image decode open and record how many run at the same time."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            max_bytes=5_000, max_pdf_pages=5, max_extracted_characters=1_000
+        )
+        self.gate = threading.Event()
+        self.in_flight = 0
+        self.peak = 0
+        self.started = 0
+        self._lock = threading.Lock()
+
+    def prepare_image(
+        self, *, filename: str, media_type: str, content: bytes
+    ) -> NormalisedImage:
+        with self._lock:
+            self.started += 1
+            self.in_flight += 1
+            self.peak = max(self.peak, self.in_flight)
+        try:
+            if not self.gate.wait(timeout=5.0):
+                raise AssertionError("the test never released the decode gate")
+            return super().prepare_image(
+                filename=filename, media_type=media_type, content=content
+            )
+        finally:
+            with self._lock:
+                self.in_flight -= 1
+
+
+@pytest.mark.anyio
+async def test_only_one_image_is_decoded_at_a_time() -> None:
+    """A burst of image uploads queues for the decode limiter instead of piling up."""
+    uploads = 5
+    processor = _BlockingImageProcessor()
+    application = create_app(
+        AppSettings(langfuse_enabled=False),
+        session_store=InMemorySessionStore(),
+        agent=_CountingAgent(),
+        report_processor=processor,
+        transcriber=ScriptedImageTranscriber(
+            [Transcription(legible=True, text=f"Image {n}") for n in range(uploads)]
+        ),
+    )
+    async with AsyncClient(
+        transport=ASGITransport(app=application, raise_app_exceptions=False),
+        base_url="http://testserver",
+    ) as client:
+        session_id = (await client.post("/api/v1/sessions")).json()["session_id"]
+        pending = [
+            asyncio.ensure_future(
+                client.post(
+                    f"/api/v1/sessions/{session_id}/files",
+                    files={"file": (f"{n}.png", make_image(), "image/png")},
+                )
+            )
+            for n in range(uploads)
+        ]
+        for _ in range(500):
+            if processor.in_flight == 1:
+                break
+            await asyncio.sleep(0.01)
+        # Give any decode that the limiter failed to hold back time to start.
+        await asyncio.sleep(0.2)
+        assert processor.in_flight == 1
+        assert processor.started == 1
+
+        processor.gate.set()
+        responses = await asyncio.wait_for(asyncio.gather(*pending), 10.0)
+
+    assert [response.status_code for response in responses] == [201] * uploads
+    assert processor.peak == 1

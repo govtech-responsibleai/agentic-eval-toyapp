@@ -30,7 +30,6 @@ from agentic_eval_toyapp.multi_agent_tracing import (
     NoOpCoordinatorTraceRecorder,
 )
 from agentic_eval_toyapp.orchestration_models import (
-    AnalysisHandoffRequest,
     CoordinatorAction,
     CoordinatorActionKind,
     CoordinatorAnswerAction,
@@ -38,7 +37,8 @@ from agentic_eval_toyapp.orchestration_models import (
     CoordinatorAttachmentPage,
     CoordinatorClarifyAction,
     CoordinatorRequest,
-    CoordinatorRouteAnalysisAction,
+    CoordinatorRouteExpenseReviewAction,
+    CoordinatorRouteMcReviewAction,
     CoordinatorRouteRagAction,
     RagHandoffRequest,
 )
@@ -50,7 +50,8 @@ from agentic_eval_toyapp.providers import (
     make_object_schemas_strict,
 )
 from agentic_eval_toyapp.reports import StoredReport
-from agentic_eval_toyapp.trace_masking import ATTACHMENTS_KEY
+from agentic_eval_toyapp.review import EXPENSE_REVIEW_PROFILE, MC_REVIEW_PROFILE
+from agentic_eval_toyapp.review_models import ReviewHandoffRequest
 
 DEFAULT_COORDINATOR_PROMPT_PATH = Path(__file__).parent / "prompts" / "coordinator.md"
 _COORDINATOR_ACTION_ADAPTER: TypeAdapter[CoordinatorAction] = TypeAdapter(
@@ -109,16 +110,16 @@ class RagSpecialist(Protocol):
         ...
 
 
-class AnalysisSpecialist(Protocol):
-    """Report-analysis boundary receiving coordinator-selected content."""
+class ReviewSpecialist(Protocol):
+    """MC or expense review boundary receiving coordinator-selected files."""
 
     async def run(
         self,
-        request: AnalysisHandoffRequest,
+        request: ReviewHandoffRequest,
         *,
         session_id: str | None = None,
     ) -> AgentTurnResult:
-        """Run one focused analysis task over authorized content."""
+        """Run one bounded review over the selected attachments."""
         ...
 
 
@@ -135,8 +136,15 @@ _ACTION_MODELS: dict[CoordinatorActionKind, type[ApiModel]] = {
     CoordinatorActionKind.ANSWER: CoordinatorAnswerAction,
     CoordinatorActionKind.CLARIFY: CoordinatorClarifyAction,
     CoordinatorActionKind.ROUTE_RAG: CoordinatorRouteRagAction,
-    CoordinatorActionKind.ROUTE_ANALYSIS: CoordinatorRouteAnalysisAction,
+    CoordinatorActionKind.ROUTE_MC_REVIEW: CoordinatorRouteMcReviewAction,
+    CoordinatorActionKind.ROUTE_EXPENSE_REVIEW: CoordinatorRouteExpenseReviewAction,
 }
+_REVIEW_ACTIONS = frozenset(
+    {
+        CoordinatorActionKind.ROUTE_MC_REVIEW,
+        CoordinatorActionKind.ROUTE_EXPENSE_REVIEW,
+    }
+)
 
 
 def coordinator_tool(kind: CoordinatorActionKind) -> dict[str, Any]:
@@ -175,11 +183,11 @@ def coordinator_tools(
 def available_coordinator_actions(
     attachments: Sequence[CoordinatorAttachment],
 ) -> tuple[CoordinatorActionKind, ...]:
-    """Offer report analysis only when the turn has a report to analyse."""
+    """Offer the review routes only when the turn has files to review."""
     return tuple(
         kind
         for kind in CoordinatorActionKind
-        if attachments or kind is not CoordinatorActionKind.ROUTE_ANALYSIS
+        if attachments or kind not in _REVIEW_ACTIONS
     )
 
 
@@ -224,7 +232,7 @@ class OpenAICoordinatorGenerationProvider:
             "conversation_history": [
                 message.model_dump(mode="json") for message in request.history
             ],
-            ATTACHMENTS_KEY: [
+            "attachments": [
                 attachment.model_dump(mode="json") for attachment in request.attachments
             ],
             "model_call_number": request.model_call_number,
@@ -350,19 +358,9 @@ class ScriptedCoordinatorGenerationProvider:
 class DeterministicCoordinatorGenerationProvider:
     """Provide reproducible routing for offline development and CI."""
 
-    _ANALYSIS_TERMS = frozenset(
-        {
-            "analyse",
-            "analyze",
-            "analysis",
-            "summary",
-            "summarise",
-            "summarize",
-            "findings",
-            "insights",
-            "trend",
-        }
-    )
+    _MC_TERMS = frozenset({"mc", "medical", "certificate", "sick"})
+    _EXPENSE_TERMS = frozenset({"receipt", "receipts", "claim", "expense", "reimburse"})
+    _REVIEW_TERMS = frozenset({"check", "review", "meet", "valid"})
     _POLICY_TERMS = frozenset(
         {
             "policy",
@@ -372,8 +370,8 @@ class DeterministicCoordinatorGenerationProvider:
             "claim",
             "data",
             "security",
-            "procurement",
-            "purchase",
+            "sick",
+            "receipt",
             "learning",
             "benefit",
             "conduct",
@@ -404,16 +402,27 @@ class DeterministicCoordinatorGenerationProvider:
             .split()
         )
 
-        if message_terms & self._ANALYSIS_TERMS:
-            if not request.attachments:
+        file_ids = tuple(attachment.file_id for attachment in request.attachments)
+        # The review branches run before the policy branch, so "sick" or
+        # "receipt" with a review term reaches a reviewer when files are attached.
+        asks_for_review = bool(message_terms & self._REVIEW_TERMS)
+        if asks_for_review and message_terms & self._MC_TERMS:
+            if not file_ids:
                 return CoordinatorClarifyAction(
-                    question="Please upload the report you want me to analyse."
+                    question=(
+                        "Please attach the medical certificate you'd like me to check."
+                    )
                 )
-            return CoordinatorRouteAnalysisAction(
-                task=request.user_message,
-                file_ids=tuple(
-                    attachment.file_id for attachment in request.attachments
-                ),
+            return CoordinatorRouteMcReviewAction(
+                task=request.user_message, file_ids=file_ids
+            )
+        if asks_for_review and message_terms & self._EXPENSE_TERMS:
+            if not file_ids:
+                return CoordinatorClarifyAction(
+                    question="Please attach the receipt you'd like me to check."
+                )
+            return CoordinatorRouteExpenseReviewAction(
+                task=request.user_message, file_ids=file_ids
             )
         if combined_terms & self._POLICY_TERMS:
             focused_task = request.user_message
@@ -422,11 +431,15 @@ class DeterministicCoordinatorGenerationProvider:
             return CoordinatorRouteRagAction(task=focused_task)
         if message.strip() in {"help", "can you help", "tell me more"}:
             return CoordinatorClarifyAction(
-                question="What would you like help with: a Northstar policy or an uploaded report?"
+                question=(
+                    "What would you like help with: a Northstar policy question, "
+                    "or a check of an attached MC or receipt?"
+                )
             )
         return CoordinatorAnswerAction(
             markdown=(
-                "I can help with Northstar policy questions and analyse uploaded reports."
+                "I can answer Northstar policy questions and check an attached MC "
+                "or receipt against policy."
             )
         )
 
@@ -441,7 +454,8 @@ class CoordinatorAgent:
         system_prompt: str,
         max_model_calls: int = 2,
         rag_specialist: RagSpecialist | None = None,
-        analysis_specialist: AnalysisSpecialist | None = None,
+        mc_review_specialist: ReviewSpecialist | None = None,
+        expense_review_specialist: ReviewSpecialist | None = None,
         trace_recorder: CoordinatorTraceRecorder | None = None,
     ) -> None:
         if not system_prompt.strip():
@@ -452,7 +466,8 @@ class CoordinatorAgent:
         self._system_prompt = system_prompt.strip()
         self._max_model_calls = max_model_calls
         self._rag_specialist = rag_specialist
-        self._analysis_specialist = analysis_specialist
+        self._mc_review_specialist = mc_review_specialist
+        self._expense_review_specialist = expense_review_specialist
         self._trace_recorder = trace_recorder or NoOpCoordinatorTraceRecorder()
 
     @property
@@ -462,7 +477,11 @@ class CoordinatorAgent:
 
     def shutdown(self) -> None:
         """Release resources owned by connected specialists."""
-        for specialist in (self._rag_specialist, self._analysis_specialist):
+        for specialist in (
+            self._rag_specialist,
+            self._mc_review_specialist,
+            self._expense_review_specialist,
+        ):
             if isinstance(specialist, ShutdownableSpecialist):
                 specialist.shutdown()
         self._trace_recorder.shutdown()
@@ -644,7 +663,7 @@ class CoordinatorAgent:
                 controller_events=controller_events,
                 trace=trace,
             )
-        return await self._route_analysis(
+        return await self._route_review(
             action,
             history=history,
             session_id=session_id,
@@ -703,9 +722,9 @@ class CoordinatorAgent:
             trace.return_response(result)
         return result
 
-    async def _route_analysis(
+    async def _route_review(
         self,
-        action: CoordinatorRouteAnalysisAction,
+        action: CoordinatorRouteMcReviewAction | CoordinatorRouteExpenseReviewAction,
         *,
         history: tuple[ConversationMessage, ...],
         session_id: str | None,
@@ -715,6 +734,16 @@ class CoordinatorAgent:
         controller_events: list[ControllerEvent],
         trace: CoordinatorTrace,
     ) -> AgentTurnResult:
+        if isinstance(action, CoordinatorRouteMcReviewAction):
+            step_action = ExecutionAction.ROUTE_MC_REVIEW
+            specialist = self._mc_review_specialist
+            name = "MC review specialist"
+            profile = MC_REVIEW_PROFILE
+        else:
+            step_action = ExecutionAction.ROUTE_EXPENSE_REVIEW
+            specialist = self._expense_review_specialist
+            name = "expense review specialist"
+            profile = EXPENSE_REVIEW_PROFILE
         attachment_by_id = {
             attachment.file_id: attachment for attachment in attachments
         }
@@ -722,39 +751,36 @@ class CoordinatorAgent:
             steps.append(
                 self._step(
                     steps,
-                    action=ExecutionAction.ROUTE_ANALYSIS,
+                    action=step_action,
                     status=ExecutionStatus.FAILED,
-                    summary="Rejected a report handoff with unavailable file IDs.",
+                    summary="Rejected a review handoff with unavailable file IDs.",
                 )
             )
             return self._failure(
-                message="The coordinator selected an unavailable report.",
+                message="The coordinator selected an unavailable attachment.",
                 reason=TerminationReason.INVALID_HANDOFF,
                 model_calls=model_calls,
                 steps=steps,
                 controller_events=controller_events,
             )
         selected = tuple(attachment_by_id[file_id] for file_id in action.file_ids)
-        specialist = self._analysis_specialist
         if specialist is None:
             steps.append(
                 self._step(
                     steps,
-                    action=ExecutionAction.ROUTE_ANALYSIS,
+                    action=step_action,
                     status=ExecutionStatus.FAILED,
-                    summary=(
-                        "Selected the analysis specialist, which is not connected yet."
-                    ),
+                    summary=f"Selected the {name}, which is not connected.",
                 )
             )
             return self._failure(
-                message="The analysis specialist is not available in this runtime.",
+                message=f"The {name} is not available in this runtime.",
                 reason=TerminationReason.SPECIALIST_UNAVAILABLE,
                 model_calls=model_calls,
                 steps=steps,
                 controller_events=controller_events,
             )
-        request = AnalysisHandoffRequest(
+        request = ReviewHandoffRequest(
             task=action.task,
             history=history,
             attachments=selected,
@@ -762,11 +788,11 @@ class CoordinatorAgent:
         steps.append(
             self._step(
                 steps,
-                action=ExecutionAction.ROUTE_ANALYSIS,
-                summary="Delegated one focused report task to the analysis specialist.",
+                action=step_action,
+                summary=f"Delegated one review of selected files to the {name}.",
             )
         )
-        with trace.delegate_analysis(action.task, selected) as specialist_trace:
+        with trace.delegate_review(profile, action.task, selected) as specialist_trace:
             result = await self._delegate(
                 lambda: specialist.run(request, session_id=session_id),
                 model_calls=model_calls,
@@ -837,7 +863,7 @@ class CoordinatorAgent:
             validation_findings=specialist_result.validation_findings,
             model_actions=specialist_result.model_actions,
             execution_steps=tuple(combined_steps),
-            report_references=specialist_result.report_references,
+            rule_results=specialist_result.rule_results,
             termination_reason=specialist_result.termination_reason,
             model_calls=model_calls + specialist_result.model_calls,
             searches=specialist_result.searches,
@@ -859,6 +885,7 @@ class CoordinatorAgent:
                 )
                 for page in report.pages
             ),
+            text_origin="transcribed" if report.metadata.transcribed else "extracted",
         )
 
     @staticmethod
@@ -866,14 +893,14 @@ class CoordinatorAgent:
         attachments: tuple[CoordinatorAttachment, ...],
     ) -> str:
         if not attachments:
-            return "Inspected text input with no report attachments."
+            return "Inspected text input with no attachments."
         details = ", ".join(
             f"{attachment.filename} ({attachment.file_id}, "
             f"{len(attachment.extracted_text)} characters)"
             for attachment in attachments
         )
         summary = (
-            f"Inspected text input with {len(attachments)} report "
+            f"Inspected text input with {len(attachments)} "
             f"{'attachment' if len(attachments) == 1 else 'attachments'}: {details}."
         )
         return summary if len(summary) <= 500 else f"{summary[:497]}..."

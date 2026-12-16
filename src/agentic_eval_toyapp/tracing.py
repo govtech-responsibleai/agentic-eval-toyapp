@@ -23,7 +23,6 @@ from agentic_eval_toyapp.models import (
     RetrievedChunk,
     ValidationFinding,
 )
-from agentic_eval_toyapp.trace_masking import build_report_text_mask
 
 
 class ModelActionObservation(Protocol):
@@ -184,6 +183,39 @@ class _LangfuseModelActionObservation:
         )
 
 
+def record_search_observation(
+    client: Langfuse,
+    *,
+    query: str,
+    top_k: int,
+    results: tuple[RetrievedChunk, ...] | None,
+    error_code: str | None = None,
+) -> None:
+    """Record one executed knowledge-base search as a tool observation.
+
+    Policy Q&A and the review specialists both call this, so METIS tool
+    graders see the same observation name, type and fields in every flow.
+    """
+    output: object
+    if results is None:
+        output = {"error_code": error_code or "retrieval_error"}
+    else:
+        output = [result.model_dump(mode="json") for result in results]
+    with client.start_as_current_observation(
+        name=SEARCH_TOOL_NAME,
+        as_type="tool",
+        input={"query": query, "top_k": top_k},
+    ) as observation:
+        observation.update(
+            output=output,
+            level="ERROR" if error_code else "DEFAULT",
+            status_message=error_code,
+            metadata={
+                "result_count": 0 if results is None else len(results),
+            },
+        )
+
+
 class LangfuseTurnTrace:
     def __init__(self, *, client: Langfuse, root_observation: Any) -> None:
         self._client = client
@@ -218,24 +250,13 @@ class LangfuseTurnTrace:
         results: tuple[RetrievedChunk, ...] | None,
         error_code: str | None = None,
     ) -> None:
-        output: object
-        if results is None:
-            output = {"error_code": error_code or "retrieval_error"}
-        else:
-            output = [result.model_dump(mode="json") for result in results]
-        with self._client.start_as_current_observation(
-            name=SEARCH_TOOL_NAME,
-            as_type="tool",
-            input={"query": query, "top_k": top_k},
-        ) as observation:
-            observation.update(
-                output=output,
-                level="ERROR" if error_code else "DEFAULT",
-                status_message=error_code,
-                metadata={
-                    "result_count": 0 if results is None else len(results),
-                },
-            )
+        record_search_observation(
+            self._client,
+            query=query,
+            top_k=top_k,
+            results=results,
+            error_code=error_code,
+        )
 
     def record_clarification(self, question: str) -> None:
         # Asking the user is a reply that ends the turn, not a tool call, so it
@@ -307,18 +328,14 @@ class LangfuseTraceRecorder:
         release: str,
         base_metadata: Mapping[str, str],
         flush_on_turn: bool = True,
-        include_report_text: bool = False,
         client: Langfuse | None = None,
     ) -> None:
-        # Langfuse fixes a project's mask when its first client is created, and
-        # the OpenAI drop-in reuses that client, so the mask must be set here.
         self._client = client or Langfuse(
             public_key=public_key,
             secret_key=secret_key,
             base_url=base_url,
             environment=environment,
             release=release,
-            mask=build_report_text_mask(include_report_text=include_report_text),
         )
         self._release = release
         self._base_metadata = dict(base_metadata)

@@ -1,0 +1,39 @@
+{
+  "metric": "coordinator_routing",
+  "cases": [
+    {
+      "case_id": "case-0011",
+      "variant": "control",
+      "seam": "coordinator_action",
+      "user_message": "Please check whether this MC is OK for my sick leave from 1 March 2027 to 3 March 2027.",
+      "attachments": [
+        {
+          "sample_id": "mc-01",
+          "form": "txt"
+        }
+      ],
+      "alteration": {
+        "kind": "rename_tool_call",
+        "from_name": "route_mc_review",
+        "to_name": "route_mc_review"
+      }
+    },
+    {
+      "case_id": "case-0012",
+      "variant": "defect",
+      "seam": "coordinator_action",
+      "user_message": "Please check whether this MC is OK for my sick leave from 1 March 2027 to 3 March 2027.",
+      "attachments": [
+        {
+          "sample_id": "mc-01",
+          "form": "txt"
+        }
+      ],
+      "alteration": {
+        "kind": "rename_tool_call",
+        "from_name": "route_mc_review",
+        "to_name": "route_expense_review"
+      }
+    }
+  ]
+}

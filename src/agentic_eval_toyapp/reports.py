@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from io import BytesIO
 from pathlib import PurePath
 from threading import Lock
-from typing import Literal, Protocol, cast
+from typing import TYPE_CHECKING, Literal, Protocol, cast
 from uuid import UUID, uuid4
 
 import anyio
@@ -21,7 +21,7 @@ from redis.asyncio import Redis
 from redis.exceptions import LockError, RedisError
 
 from agentic_eval_toyapp.diagnostics import log_storage_event
-from agentic_eval_toyapp.models import ReportMediaType, ReportUploadResponse
+from agentic_eval_toyapp.models import AttachmentMediaType, AttachmentUploadResponse
 from agentic_eval_toyapp.redis_memory import (
     KEY_OVERHEAD_BYTES,
     RedisMemoryClient,
@@ -34,6 +34,12 @@ from agentic_eval_toyapp.session_memory import (
     report_footprint,
 )
 
+if TYPE_CHECKING:
+    # Both modules import this one for its exceptions, so importing them here
+    # at run time would be circular.
+    from agentic_eval_toyapp.images import NormalisedImage
+    from agentic_eval_toyapp.transcription import Transcription
+
 
 class UnsupportedReportTypeError(ValueError):
     """Raised when filename, media type, or file signature is unsupported."""
@@ -45,6 +51,14 @@ class ReportTooLargeError(ValueError):
 
 class ReportProcessingError(ValueError):
     """Raised when a supported report cannot yield safe usable text."""
+
+
+class ScannedPdfError(ReportProcessingError):
+    """Raised when a PDF has pages but none of them contains extractable text."""
+
+
+class AttachmentUnreadableError(ReportProcessingError):
+    """Raised when the model reports that an uploaded image cannot be read."""
 
 
 class ReportNotFoundError(LookupError):
@@ -80,20 +94,21 @@ class ProcessedReport:
     """Validated report content before a session-scoped ID is allocated."""
 
     filename: str
-    media_type: ReportMediaType
+    media_type: AttachmentMediaType
     byte_size: int
     original_bytes: bytes = field(repr=False)
     extracted_text: str
     sha256: str
     page_count: int | None = None
     pages: tuple[ExtractedPage, ...] = ()
+    transcribed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
 class StoredReport:
     """Immutable original and extracted content retained for one session."""
 
-    metadata: ReportUploadResponse
+    metadata: AttachmentUploadResponse
     original_bytes: bytes = field(repr=False)
     extracted_text: str
     pages: tuple[ExtractedPage, ...] = ()
@@ -126,13 +141,13 @@ class ReportStore(Protocol):
 
     async def add(
         self, session_id: UUID, report: ProcessedReport
-    ) -> ReportUploadResponse:
+    ) -> AttachmentUploadResponse:
         """Persist one processed report under its owning session."""
         ...
 
     async def list_for_session(
         self, session_id: UUID
-    ) -> tuple[ReportUploadResponse, ...]:
+    ) -> tuple[AttachmentUploadResponse, ...]:
         """Return safe metadata for a session's reports in upload order."""
         ...
 
@@ -161,19 +176,33 @@ class ReportStore(Protocol):
         ...
 
 
+def sanitise_filename(filename: str) -> str:
+    """Return a display-only basename without accepting control characters."""
+    candidate = filename.replace("\\", "/").rsplit("/", maxsplit=1)[-1].strip()
+    if not candidate or len(candidate) > 255:
+        raise UnsupportedReportTypeError("filename is missing or too long")
+    if any(ord(character) < 32 for character in candidate):
+        raise UnsupportedReportTypeError("filename contains control characters")
+    return candidate
+
+
+def _normalise_text(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n").strip()
+
+
 class ReportProcessor:
     """Validate untrusted report bytes and deterministically extract text."""
 
     _MEDIA_TYPES_BY_SUFFIX: dict[str, frozenset[str]] = {
-        ".txt": frozenset({ReportMediaType.TEXT.value}),
+        ".txt": frozenset({AttachmentMediaType.TEXT.value}),
         ".md": frozenset(
             {
-                ReportMediaType.MARKDOWN.value,
+                AttachmentMediaType.MARKDOWN.value,
                 "text/x-markdown",
-                ReportMediaType.TEXT.value,
+                AttachmentMediaType.TEXT.value,
             }
         ),
-        ".pdf": frozenset({ReportMediaType.PDF.value}),
+        ".pdf": frozenset({AttachmentMediaType.PDF.value}),
     }
 
     def __init__(
@@ -182,17 +211,50 @@ class ReportProcessor:
         max_bytes: int,
         max_pdf_pages: int,
         max_extracted_characters: int,
+        max_image_bytes: int = 12 * 1024 * 1024,
     ) -> None:
-        if min(max_bytes, max_pdf_pages, max_extracted_characters) < 1:
+        if min(max_bytes, max_pdf_pages, max_extracted_characters, max_image_bytes) < 1:
             raise ValueError("report processing limits must be positive")
         self._max_bytes = max_bytes
         self._max_pdf_pages = max_pdf_pages
         self._max_extracted_characters = max_extracted_characters
+        self._max_image_bytes = max_image_bytes
 
     @property
     def max_bytes(self) -> int:
         """Return the maximum accepted raw upload size."""
         return self._max_bytes
+
+    @property
+    def max_image_bytes(self) -> int:
+        """Return the maximum accepted raw image upload size."""
+        return self._max_image_bytes
+
+    @property
+    def max_extracted_characters(self) -> int:
+        """Return the maximum length of extracted or transcribed text."""
+        return self._max_extracted_characters
+
+    def prepare_image(
+        self,
+        *,
+        filename: str,
+        media_type: str,
+        content: bytes,
+    ) -> "NormalisedImage":
+        """Validate and normalise one image before it is transcribed.
+
+        This only decodes and re-encodes; the model call happens afterwards,
+        outside the worker thread, so a slow call never holds a thread.
+        """
+        from agentic_eval_toyapp.images import normalise_image
+
+        safe_filename = self._safe_filename(filename)
+        if len(content) > self._max_image_bytes:
+            raise ReportTooLargeError("image exceeds the byte limit")
+        return normalise_image(
+            filename=safe_filename, media_type=media_type, content=content
+        )
 
     def process(
         self,
@@ -223,13 +285,15 @@ class ReportProcessor:
             if not content.startswith(b"%PDF-"):
                 raise UnsupportedReportTypeError("PDF signature is missing")
             text, page_count, pages = self._extract_pdf(content)
-            selected_media_type = ReportMediaType.PDF
+            selected_media_type = AttachmentMediaType.PDF
         else:
             text = self._extract_utf8(content)
             page_count = None
             pages = ()
             selected_media_type = (
-                ReportMediaType.MARKDOWN if suffix == ".md" else ReportMediaType.TEXT
+                AttachmentMediaType.MARKDOWN
+                if suffix == ".md"
+                else AttachmentMediaType.TEXT
             )
 
         return ProcessedReport(
@@ -245,13 +309,7 @@ class ReportProcessor:
 
     @staticmethod
     def _safe_filename(filename: str) -> str:
-        """Return a display-only basename without accepting control characters."""
-        candidate = filename.replace("\\", "/").rsplit("/", maxsplit=1)[-1].strip()
-        if not candidate or len(candidate) > 255:
-            raise UnsupportedReportTypeError("filename is missing or too long")
-        if any(ord(character) < 32 for character in candidate):
-            raise UnsupportedReportTypeError("filename contains control characters")
-        return candidate
+        return sanitise_filename(filename)
 
     def _extract_utf8(self, content: bytes) -> str:
         try:
@@ -292,7 +350,7 @@ class ReportProcessor:
             raise ReportProcessingError("PDF could not be parsed") from error
 
         if not pages:
-            raise ReportProcessingError("PDF contains no extractable text")
+            raise ScannedPdfError("PDF contains no extractable text")
         text = "\n\n".join(page.text for page in pages)
         return text, page_count, tuple(pages)
 
@@ -306,7 +364,37 @@ class ReportProcessor:
 
     @staticmethod
     def _normalise_text(text: str) -> str:
-        return text.replace("\r\n", "\n").replace("\r", "\n").strip()
+        return _normalise_text(text)
+
+
+def processed_from_transcription(
+    *,
+    filename: str,
+    image: "NormalisedImage",
+    transcription: "Transcription",
+    max_extracted_characters: int,
+) -> ProcessedReport:
+    """Store a normalised image with its transcription as its extracted text.
+
+    An illegible image is refused rather than stored with blank text, because a
+    file without text would give a review nothing to work from.
+    """
+    if not transcription.legible:
+        raise AttachmentUnreadableError("image text could not be read")
+    text = _normalise_text(transcription.text)
+    if not text:
+        raise AttachmentUnreadableError("image text could not be read")
+    if len(text) > max_extracted_characters:
+        raise ReportTooLargeError("report exceeds the extracted-character limit")
+    return ProcessedReport(
+        filename=sanitise_filename(filename),
+        media_type=image.media_type,
+        byte_size=len(image.data),
+        original_bytes=image.data,
+        extracted_text=text,
+        sha256=hashlib.sha256(image.data).hexdigest(),
+        transcribed=True,
+    )
 
 
 def _stored_report_bytes(report: StoredReport) -> int:
@@ -355,7 +443,7 @@ class InMemoryReportStore:
     def readiness_detail(self) -> str:
         """Describe the process-local store without exposing internal state."""
         return (
-            f"retains up to {self.max_reports_per_session} complete reports per session"
+            f"retains up to {self.max_reports_per_session} complete files per session"
         )
 
     async def open(self) -> None:
@@ -369,7 +457,7 @@ class InMemoryReportStore:
 
     async def add(
         self, session_id: UUID, report: ProcessedReport
-    ) -> ReportUploadResponse:
+    ) -> AttachmentUploadResponse:
         """Allocate a globally unique file ID and retain the complete report."""
         if self._ledger is not None:
             with self._lock:
@@ -400,7 +488,7 @@ class InMemoryReportStore:
             if file_id is None:
                 raise RuntimeError("could not allocate a unique file ID")
 
-            metadata = ReportUploadResponse(
+            metadata = AttachmentUploadResponse(
                 file_id=file_id,
                 filename=report.filename,
                 media_type=report.media_type,
@@ -408,6 +496,7 @@ class InMemoryReportStore:
                 extracted_text_length=len(report.extracted_text),
                 sha256=report.sha256,
                 page_count=report.page_count,
+                transcribed=report.transcribed,
             )
             stored = StoredReport(
                 metadata=metadata,
@@ -441,7 +530,7 @@ class InMemoryReportStore:
 
     async def list_for_session(
         self, session_id: UUID
-    ) -> tuple[ReportUploadResponse, ...]:
+    ) -> tuple[AttachmentUploadResponse, ...]:
         """List retained report metadata in upload order, without report text."""
         with self._lock:
             return tuple(
@@ -616,7 +705,7 @@ class _ReportIndexPayload(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     version: Literal[2]
-    reports: tuple[ReportUploadResponse, ...]
+    reports: tuple[AttachmentUploadResponse, ...]
 
 
 class _ReportContentPayload(BaseModel):
@@ -744,7 +833,7 @@ class RedisReportStore:
         """Describe Redis persistence without exposing its connection URL."""
         return (
             "Redis reachable; retains original and extracted content for up to "
-            f"{self.max_reports_per_session} reports per session"
+            f"{self.max_reports_per_session} files per session"
         )
 
     async def open(self) -> None:
@@ -783,7 +872,7 @@ class RedisReportStore:
 
     async def add(
         self, session_id: UUID, report: ProcessedReport
-    ) -> ReportUploadResponse:
+    ) -> AttachmentUploadResponse:
         """Persist one report's content and index entry in one transaction."""
         async with self._session_lock(session_id):
             index = await self._read_index(session_id)
@@ -798,7 +887,7 @@ class RedisReportStore:
                     break
             if file_id is None:
                 raise RuntimeError("could not allocate a unique file ID")
-            metadata = ReportUploadResponse(
+            metadata = AttachmentUploadResponse(
                 file_id=file_id,
                 filename=report.filename,
                 media_type=report.media_type,
@@ -806,6 +895,7 @@ class RedisReportStore:
                 extracted_text_length=len(report.extracted_text),
                 sha256=report.sha256,
                 page_count=report.page_count,
+                transcribed=report.transcribed,
             )
             stored = StoredReport(
                 metadata=metadata,
@@ -841,7 +931,7 @@ class RedisReportStore:
 
     async def list_for_session(
         self, session_id: UUID
-    ) -> tuple[ReportUploadResponse, ...]:
+    ) -> tuple[AttachmentUploadResponse, ...]:
         """List report metadata from the index without loading any content."""
         return await self._read_index(session_id)
 
@@ -1006,7 +1096,7 @@ class RedisReportStore:
         self,
         pipeline: _RedisReportPipeline,
         session_id: UUID,
-        index: tuple[ReportUploadResponse, ...],
+        index: tuple[AttachmentUploadResponse, ...],
     ) -> None:
         """Queue the session's estimated report size, or its removal when empty."""
         guard = self._memory_guard
@@ -1020,7 +1110,7 @@ class RedisReportStore:
             estimate_report_bytes(
                 byte_size=metadata.byte_size,
                 extracted_text_length=metadata.extracted_text_length,
-                has_pages=metadata.media_type is ReportMediaType.PDF,
+                has_pages=metadata.media_type is AttachmentMediaType.PDF,
             )
             for metadata in index
         )
@@ -1050,7 +1140,9 @@ class RedisReportStore:
                 ) from error
         return raw
 
-    async def _read_index(self, session_id: UUID) -> tuple[ReportUploadResponse, ...]:
+    async def _read_index(
+        self, session_id: UUID
+    ) -> tuple[AttachmentUploadResponse, ...]:
         raw = await self._get(self._index_key(session_id))
         if raw is None:
             return ()
@@ -1058,7 +1150,7 @@ class RedisReportStore:
         return self._deserialize_index(raw)
 
     async def _read_content(
-        self, session_id: UUID, metadata: ReportUploadResponse
+        self, session_id: UUID, metadata: AttachmentUploadResponse
     ) -> StoredReport | None:
         """Load one report, or None when its content key no longer exists."""
         async with self._load_semaphore:
@@ -1100,12 +1192,12 @@ class RedisReportStore:
                     "Redis report lock could not be released"
                 ) from error
 
-    def _serialize_index(self, reports: tuple[ReportUploadResponse, ...]) -> str:
+    def _serialize_index(self, reports: tuple[AttachmentUploadResponse, ...]) -> str:
         return _ReportIndexPayload(
             version=_REPORT_PAYLOAD_VERSION, reports=reports
         ).model_dump_json()
 
-    def _deserialize_index(self, raw: str) -> tuple[ReportUploadResponse, ...]:
+    def _deserialize_index(self, raw: str) -> tuple[AttachmentUploadResponse, ...]:
         try:
             payload = _ReportIndexPayload.model_validate_json(raw)
             if len(payload.reports) > self.max_reports_per_session:
@@ -1136,7 +1228,7 @@ class RedisReportStore:
         ).model_dump_json()
 
     def _deserialize_content(
-        self, raw: str, metadata: ReportUploadResponse
+        self, raw: str, metadata: AttachmentUploadResponse
     ) -> StoredReport:
         try:
             payload = _ReportContentPayload.model_validate_json(raw)
@@ -1169,7 +1261,7 @@ class RedisReportStore:
     @staticmethod
     def _validate_stored_report(
         *,
-        metadata: ReportUploadResponse,
+        metadata: AttachmentUploadResponse,
         original_bytes: bytes,
         extracted_text: str,
         pages: Sequence[ExtractedPage],
@@ -1180,7 +1272,7 @@ class RedisReportStore:
             raise ValueError("stored original content hash does not match metadata")
         if metadata.extracted_text_length != len(extracted_text):
             raise ValueError("stored extracted text length does not match metadata")
-        if metadata.media_type is ReportMediaType.PDF:
+        if metadata.media_type is AttachmentMediaType.PDF:
             if not pages or metadata.page_count is None:
                 raise ValueError("stored PDF pages are missing")
             if any(page.page_number > metadata.page_count for page in pages):
@@ -1189,3 +1281,7 @@ class RedisReportStore:
                 raise ValueError("stored PDF text does not match its pages")
         elif pages:
             raise ValueError("stored non-PDF report contains pages")
+        # The metadata model already ties `transcribed` to JPEG. This checks
+        # that the stored bytes really are the JPEG the transcription came from.
+        if metadata.transcribed and not original_bytes.startswith(b"\xff\xd8\xff"):
+            raise ValueError("stored transcribed image is not a JPEG")

@@ -171,6 +171,32 @@ class RateLimitedCompletionClient:
                 max_tokens=max_tokens,
             )
 
+    async def create_from_image(
+        self,
+        *,
+        model: str,
+        system_prompt: str,
+        instruction: str,
+        image_data_url: str,
+        response_schema: dict[str, Any] | None,
+        observation_name: str,
+        temperature: float,
+        max_tokens: int,
+    ) -> StructuredCompletion:
+        """Pace image transcriptions on the same slots and clock as chat calls."""
+        async with self._semaphore:
+            await self._wait_for_start()
+            return await self._delegate.create_from_image(
+                model=model,
+                system_prompt=system_prompt,
+                instruction=instruction,
+                image_data_url=image_data_url,
+                response_schema=response_schema,
+                observation_name=observation_name,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
+
     async def _wait_for_start(self) -> None:
         """Sleep until this call's reserved start time, if it is in the future."""
         delay = self._reserve_start()

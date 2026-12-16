@@ -6,7 +6,6 @@ in-memory exporter stands in for Langfuse, so no network access is needed.
 """
 
 import json
-import logging
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date
@@ -24,12 +23,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
 )
 
 import agentic_eval_toyapp.app as app_module
-import agentic_eval_toyapp.tracing as tracing_module
 from agentic_eval_toyapp.agent import RagAgent, RagSpecialistAdapter
-from agentic_eval_toyapp.analysis import (
-    OpenAIAnalysisGenerationProvider,
-    ReportAnalysisAgent,
-)
 from agentic_eval_toyapp.config import AppSettings
 from agentic_eval_toyapp.coordinator import (
     CoordinatorAgent,
@@ -37,9 +31,9 @@ from agentic_eval_toyapp.coordinator import (
 )
 from agentic_eval_toyapp.models import (
     AgentTurnStatus,
+    AttachmentMediaType,
+    AttachmentUploadResponse,
     DocumentMetadata,
-    ReportMediaType,
-    ReportUploadResponse,
     RetrievedChunk,
     TerminationReason,
 )
@@ -50,15 +44,12 @@ from agentic_eval_toyapp.providers import (
 )
 from agentic_eval_toyapp.reports import ExtractedPage, StoredReport
 from agentic_eval_toyapp.retrieval import AsyncRetriever
-from agentic_eval_toyapp.trace_masking import (
-    REPORT_TEXT_PLACEHOLDER,
-    build_report_text_mask,
-    mask_report_text,
+from agentic_eval_toyapp.review import (
+    MC_REVIEW_PROFILE,
+    OpenAIReviewGenerationProvider,
+    ReviewAgent,
 )
 
-_PAGE_ONE = "Revenue increased by 12% in the third quarter."
-_PAGE_TWO = "Supplier concentration rose to 62% of spend."
-_REPORT_TEXT = f"{_PAGE_ONE}\n{_PAGE_TWO}"
 _USAGE = {"prompt_tokens": 1234, "completion_tokens": 56, "total_tokens": 1290}
 
 
@@ -150,20 +141,17 @@ class _Harness:
 def _harness(
     replies: list[dict[str, Any]],
     *,
-    include_report_text: bool = False,
     max_searches: int = 2,
 ) -> _Harness:
-    """Build the coordinator, both specialists and the real tracing stack."""
+    """Build the coordinator, the RAG and MC specialists and the real tracing."""
     public_key = f"pk-lf-test-{uuid4()}"
     exporter = InMemorySpanExporter()
-    # The first client for a public key fixes that project's mask, as in the app.
     langfuse = Langfuse(
         public_key=public_key,
         secret_key="sk-lf-test",
         base_url="https://langfuse.invalid",
         tracer_provider=TracerProvider(),
         span_exporter=exporter,
-        mask=build_report_text_mask(include_report_text=include_report_text),
     )
     gateway = _Gateway(replies)
     client = OpenAICompatibleChatClient(
@@ -191,15 +179,18 @@ def _harness(
         system_prompt="Answer policy questions.",
         max_searches=max_searches,
     )
-    analysis = ReportAnalysisAgent(
-        provider=OpenAIAnalysisGenerationProvider(
-            model="analysis-model",
+    mc_review = ReviewAgent(
+        profile=MC_REVIEW_PROFILE,
+        provider=OpenAIReviewGenerationProvider(
+            model="review-model",
             revision="v1",
             temperature=0,
             max_tokens=256,
+            observation_name=MC_REVIEW_PROFILE.observation_name,
             client=client,
         ),
-        system_prompt="Analyse reports.",
+        retriever=AsyncRetriever(_Retriever(), CapacityLimiter(1)),
+        system_prompt="Review MCs.",
     )
     agent = CoordinatorAgent(
         provider=OpenAICoordinatorGenerationProvider(
@@ -211,7 +202,7 @@ def _harness(
         ),
         system_prompt="Coordinate.",
         rag_specialist=RagSpecialistAdapter(rag),
-        analysis_specialist=analysis,
+        mc_review_specialist=mc_review,
         trace_recorder=LangfuseCoordinatorTraceRecorder(
             public_key=public_key,
             secret_key="sk-lf-test",
@@ -219,7 +210,6 @@ def _harness(
             environment="test",
             release="test",
             base_metadata={},
-            include_report_text=include_report_text,
             client=langfuse,
         ),
     )
@@ -240,38 +230,38 @@ def _attribute(span: ReadableSpan, key: str) -> Any:
     return json.loads(raw) if isinstance(raw, str) and raw[:1] in "[{" else raw
 
 
-def _report() -> StoredReport:
+def _short_report(text: str) -> StoredReport:
     return StoredReport(
-        metadata=ReportUploadResponse(
+        metadata=AttachmentUploadResponse(
             file_id=uuid4(),
-            filename="quarterly.pdf",
-            media_type=ReportMediaType.PDF,
-            byte_size=2048,
-            extracted_text_length=len(_REPORT_TEXT),
+            filename="note.pdf",
+            media_type=AttachmentMediaType.PDF,
+            byte_size=1024,
+            extracted_text_length=len(text),
             sha256="0" * 64,
-            page_count=2,
+            page_count=1,
         ),
         original_bytes=b"%PDF-1.7",
-        extracted_text=_REPORT_TEXT,
-        pages=(
-            ExtractedPage(page_number=1, text=_PAGE_ONE),
-            ExtractedPage(page_number=2, text=_PAGE_TWO),
-        ),
+        extracted_text=text,
+        pages=(ExtractedPage(page_number=1, text=text),),
     )
 
 
-def _analysis_answer(file_id: str) -> dict[str, object]:
+def _review_answer(file_id: str) -> dict[str, object]:
     return {
         "kind": "answer",
-        "markdown": "Revenue rose by 12%.",
+        "markdown": "The MC names a doctor. [LEAVE-001#1]",
         "question": None,
-        "references": [
+        "citations": ["LEAVE-001#1"],
+        "rule_results": [
             {
+                "rule": "LEAVE-001#1",
+                "outcome": "met",
                 "file_id": file_id,
                 "locator_kind": "page",
                 "page_number": 1,
                 "section": None,
-                "excerpt": "Revenue increased by 12%",
+                "excerpt": "Body text 123",
             }
         ],
     }
@@ -308,7 +298,7 @@ async def test_coordinator_generation_records_offered_tools_and_tool_call(
     recorded_input = _attribute(generation, "input")
     assert recorded_input["messages"][0] == {"role": "system", "content": "Coordinate."}
     assert recorded_input["messages"][1]["role"] == "user"
-    # route_analysis is not offered, because this turn has no report attached.
+    # The review routes are not offered, because this turn has no attachment.
     assert [tool["function"]["name"] for tool in recorded_input["tools"]] == [
         "answer",
         "clarify",
@@ -428,7 +418,9 @@ async def test_unusable_reply_fails_the_wrapping_span_not_the_generation(
     harnesses: list[_Harness],
 ) -> None:
     """The API call succeeded, so only the app can mark the reply as unusable."""
-    unoffered = _tool_reply("route_analysis", {"task": "x", "file_ids": [str(uuid4())]})
+    unoffered = _tool_reply(
+        "route_mc_review", {"task": "x", "file_ids": [str(uuid4())]}
+    )
     harness = _harness([unoffered, unoffered])
     harnesses.append(harness)
 
@@ -446,106 +438,37 @@ async def test_unusable_reply_fails_the_wrapping_span_not_the_generation(
         assert _attribute(generation, "output")["tool_calls"]
 
 
-def _analysis_harness(
-    harnesses: list[_Harness], *, include_report_text: bool
-) -> tuple[_Harness, StoredReport]:
-    report = _report()
+@pytest.mark.anyio
+async def test_coordinator_generation_input_contains_full_attachment_text(
+    harnesses: list[_Harness],
+) -> None:
+    report = _short_report("Body text 123")
     file_id = str(report.metadata.file_id)
     harness = _harness(
         [
-            _tool_reply("route_analysis", {"task": "Summarise", "file_ids": [file_id]}),
-            _content_reply(_analysis_answer(file_id)),
-        ],
-        include_report_text=include_report_text,
+            _tool_reply("route_mc_review", {"task": "Check", "file_ids": [file_id]}),
+            _tool_reply("search_knowledge_base", {"query": "MC rules", "top_k": 3}),
+            _content_reply(_review_answer(file_id)),
+        ]
     )
     harnesses.append(harness)
-    return harness, report
-
-
-@pytest.mark.anyio
-async def test_report_text_is_replaced_by_the_placeholder_in_model_inputs(
-    harnesses: list[_Harness],
-) -> None:
-    harness, report = _analysis_harness(harnesses, include_report_text=False)
 
     result = await harness.agent.run(
-        "Summarise this report", session_id="s-mask", reports=(report,)
+        "Check this MC", session_id="s-full", reports=(report,)
     )
 
-    assert result.status is AgentTurnStatus.ANSWERED
-    # The model did receive the report text; only the trace copy is masked.
-    assert _PAGE_ONE in json.dumps(harness.gateway.requests)
     coordinator_input = _attribute(harness.named("coordinator-action")[0], "input")
     context = json.loads(coordinator_input["messages"][1]["content"])
     attachment = context["attachments"][0]
-    assert attachment["extracted_text"] == REPORT_TEXT_PLACEHOLDER
-    assert [page["text"] for page in attachment["pages"]] == [
-        REPORT_TEXT_PLACEHOLDER,
-        REPORT_TEXT_PLACEHOLDER,
-    ]
-    assert attachment["filename"] == "quarterly.pdf"
-    assert [page["page_number"] for page in attachment["pages"]] == [1, 2]
-    analysis_input = _attribute(harness.named("analyse-report")[0], "input")
-    assert analysis_input[0] == {"role": "system", "content": "Analyse reports."}
-    blocks = json.loads(analysis_input[1]["content"])["source_blocks"]
-    assert [block["text"] for block in blocks] == [
-        REPORT_TEXT_PLACEHOLDER,
-        REPORT_TEXT_PLACEHOLDER,
-    ]
-    for span in harness.spans():
-        assert _PAGE_ONE not in str(_attribute(span, "input"))
-        assert _PAGE_TWO not in str(_attribute(span, "input"))
-    # Answers are not masked: the reference quotes its exact excerpt.
-    analysis_output = _attribute(harness.named("analyse-report")[0], "output")
-    assert "Revenue increased by 12%" in analysis_output["content"]
-    (root,) = harness.named("agent-turn")
-    assert _attribute(root, "metadata.report_text_exported") is False
-
-
-@pytest.mark.anyio
-async def test_report_text_is_exported_when_the_setting_allows_it(
-    harnesses: list[_Harness],
-) -> None:
-    harness, report = _analysis_harness(harnesses, include_report_text=True)
-
-    await harness.agent.run(
-        "Summarise this report", session_id="s-export", reports=(report,)
-    )
-
-    coordinator_input = _attribute(harness.named("coordinator-action")[0], "input")
-    context = json.loads(coordinator_input["messages"][1]["content"])
-    assert context["attachments"][0]["extracted_text"] == _REPORT_TEXT
-    analysis_input = _attribute(harness.named("analyse-report")[0], "input")
-    assert _PAGE_TWO in analysis_input[1]["content"]
-    assert REPORT_TEXT_PLACEHOLDER not in json.dumps(
-        [_attribute(span, "input") for span in harness.spans()]
-    )
-
-
-@pytest.mark.parametrize("include_report_text", [False, True])
-def test_trace_recorder_installs_the_mask_on_the_client_it_creates(
-    monkeypatch: pytest.MonkeyPatch, include_report_text: bool
-) -> None:
-    """The drop-in reuses this client, so the mask must be set here."""
-    captured: list[dict[str, object]] = []
-
-    def fake_langfuse(**values: object) -> object:
-        captured.append(values)
-        return object()
-
-    monkeypatch.setattr(tracing_module, "Langfuse", fake_langfuse)
-    tracing_module.LangfuseTraceRecorder(
-        public_key="pk",
-        secret_key="sk",
-        base_url="https://langfuse.invalid",
-        environment="test",
-        release="test",
-        base_metadata={},
-        include_report_text=include_report_text,
-    )
-
-    expected = None if include_report_text else mask_report_text
-    assert captured[0]["mask"] is expected
+    assert attachment["extracted_text"] == "Body text 123"
+    assert [page["text"] for page in attachment["pages"]] == ["Body text 123"]
+    assert result.status is AgentTurnStatus.ANSWERED
+    assert [rule.rule for rule in result.rule_results] == ["LEAVE-001#1"]
+    # Traces are never redacted, so the reviewer's generation carries the full
+    # attachment text too.
+    review_input = _attribute(harness.named("review-mc")[0], "input")
+    blocks = json.loads(review_input["messages"][1]["content"])["attachment_blocks"]
+    assert [block["text"] for block in blocks] == ["Body text 123"]
 
 
 class _StubEmbeddings:
@@ -569,11 +492,8 @@ class _RecordingRecorder:
         return True
 
 
-@pytest.mark.parametrize("include_report_text", [False, True])
-def test_coordinator_startup_instruments_the_shared_client_and_logs_redaction(
+def test_coordinator_startup_instruments_the_shared_client(
     monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-    include_report_text: bool,
 ) -> None:
     client_arguments: list[dict[str, object]] = []
 
@@ -600,18 +520,12 @@ def test_coordinator_startup_instruments_the_shared_client_and_logs_redaction(
             "LANGFUSE_PUBLIC_KEY": "pk-lf-startup",
             "LANGFUSE_SECRET_KEY": "sk-lf-startup",
             "LANGFUSE_BASE_URL": "https://langfuse.invalid",
-            "langfuse_include_report_text": include_report_text,
         }
     )
 
-    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
-        app_module._build_coordinator_agent(  # pyright: ignore[reportPrivateUsage]
-            settings, CapacityLimiter(1)
-        )
+    app_module.build_coordinator_agent(settings, CapacityLimiter(1))
 
     assert len(client_arguments) == 1
     assert client_arguments[0]["instrument_with_langfuse"] is True
     assert client_arguments[0]["langfuse_public_key"] == "pk-lf-startup"
-    assert _RecordingRecorder.created[0]["include_report_text"] is include_report_text
-    expected = "exported" if include_report_text else "redacted"
-    assert f"event=report_text_policy report_text={expected}" in caplog.text
+    assert "include_report_text" not in _RecordingRecorder.created[0]

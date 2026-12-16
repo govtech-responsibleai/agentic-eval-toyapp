@@ -7,6 +7,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from agentic_eval_toyapp.config import MAX_ATTACHMENTS_PER_MESSAGE
+
 NonEmptyString = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 FilenameString = Annotated[
     str,
@@ -16,7 +18,7 @@ BoundedSummaryString = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=500),
 ]
-ReportExcerptString = Annotated[
+ExcerptString = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=2_000),
 ]
@@ -228,6 +230,30 @@ AgentAction = Annotated[
 ]
 
 
+def check_action_budget(
+    *,
+    retrieved_chunks: tuple[RetrievedChunk, ...],
+    retrieval_attempted: bool,
+    available_actions: tuple[AgentActionKind, ...],
+    remaining_searches: int,
+) -> None:
+    """Reject a model request whose retrieval state or action budget disagree.
+
+    Policy Q&A and the review specialists share this check, so both loops
+    offer the model the same kinds of action under the same rules.
+    """
+    if retrieved_chunks and not retrieval_attempted:
+        raise ValueError("retrieved chunks require an attempted retrieval")
+    if not available_actions:
+        raise ValueError("at least one available action is required")
+    if len(available_actions) != len(set(available_actions)):
+        raise ValueError("available actions must be unique")
+    if set(available_actions) == {AgentActionKind.SEARCH}:
+        raise ValueError("an answer or clarify action must be available")
+    if AgentActionKind.SEARCH in available_actions and remaining_searches == 0:
+        raise ValueError("search cannot be available when no searches remain")
+
+
 class ModelRequest(ApiModel):
     """Information exposed to a generation provider for one action."""
 
@@ -249,19 +275,12 @@ class ModelRequest(ApiModel):
     @model_validator(mode="after")
     def validate_retrieval_state(self) -> Self:
         """Keep retrieval context and the current action budget consistent."""
-        if self.retrieved_chunks and not self.retrieval_attempted:
-            raise ValueError("retrieved chunks require an attempted retrieval")
-        if not self.available_actions:
-            raise ValueError("at least one available action is required")
-        if len(self.available_actions) != len(set(self.available_actions)):
-            raise ValueError("available actions must be unique")
-        if set(self.available_actions) == {AgentActionKind.SEARCH}:
-            raise ValueError("an answer or clarify action must be available")
-        if (
-            AgentActionKind.SEARCH in self.available_actions
-            and self.remaining_searches == 0
-        ):
-            raise ValueError("search cannot be available when no searches remain")
+        check_action_budget(
+            retrieved_chunks=self.retrieved_chunks,
+            retrieval_attempted=self.retrieval_attempted,
+            available_actions=self.available_actions,
+            remaining_searches=self.remaining_searches,
+        )
         return self
 
 
@@ -278,8 +297,10 @@ class ValidationFindingCode(StrEnum):
     CITATION_NOT_RETRIEVED = "citation_not_retrieved"
     CITATION_DECLARATION_MISMATCH = "citation_declaration_mismatch"
     DUPLICATE_CITATION = "duplicate_citation"
-    REPORT_REFERENCE_INVALID = "report_reference_invalid"
-    REPORT_EXCERPT_NOT_FOUND = "report_excerpt_not_found"
+    REPORT_REFERENCE_INVALID = "attachment_reference_invalid"
+    REPORT_EXCERPT_NOT_FOUND = "attachment_excerpt_not_found"
+    RULE_NOT_RETRIEVED = "rule_not_retrieved"
+    DUPLICATE_RULE_RESULT = "duplicate_rule_result"
 
 
 class ValidationFinding(ApiModel):
@@ -304,67 +325,119 @@ class ControllerEvent(ApiModel):
     detail: NonEmptyString
 
 
-class ReportMediaType(StrEnum):
-    """Supported, explicitly validated report media types."""
+class AttachmentMediaType(StrEnum):
+    """Supported, explicitly validated attachment media types.
+
+    Uploaded images are re-encoded before they are stored, so every stored image
+    is `JPEG`. The other image types name what an upload may declare.
+    """
 
     TEXT = "text/plain"
     MARKDOWN = "text/markdown"
     PDF = "application/pdf"
+    PNG = "image/png"
+    JPEG = "image/jpeg"
+    WEBP = "image/webp"
+    GIF = "image/gif"
 
 
-class ReportUploadResponse(ApiModel):
+IMAGE_MEDIA_TYPES = frozenset(
+    {
+        AttachmentMediaType.PNG,
+        AttachmentMediaType.JPEG,
+        AttachmentMediaType.WEBP,
+        AttachmentMediaType.GIF,
+    }
+)
+
+
+class AttachmentUploadResponse(ApiModel):
     """Safe metadata returned after one report is processed and retained."""
 
     file_id: UUID
     filename: FilenameString
-    media_type: ReportMediaType
+    media_type: AttachmentMediaType
     byte_size: int = Field(gt=0)
     extracted_text_length: int = Field(gt=0)
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     page_count: int | None = Field(default=None, ge=1)
+    # The default keeps index entries stored before image uploads existed valid.
+    transcribed: bool = False
 
     @model_validator(mode="after")
     def validate_page_count(self) -> Self:
         """Only PDF reports expose a page count."""
-        if self.media_type is ReportMediaType.PDF and self.page_count is None:
+        if self.media_type is AttachmentMediaType.PDF and self.page_count is None:
             raise ValueError("PDF reports require page_count")
-        if self.media_type is not ReportMediaType.PDF and self.page_count is not None:
+        if (
+            self.media_type is not AttachmentMediaType.PDF
+            and self.page_count is not None
+        ):
             raise ValueError("non-PDF reports cannot declare page_count")
         return self
 
+    @model_validator(mode="after")
+    def validate_transcribed_image(self) -> Self:
+        """Stored images are always re-encoded JPEGs whose text is a transcription."""
+        is_image = self.media_type in IMAGE_MEDIA_TYPES
+        if self.transcribed and self.media_type is not AttachmentMediaType.JPEG:
+            raise ValueError("only stored JPEG images can be transcribed")
+        if is_image and not self.transcribed:
+            raise ValueError("stored images must be transcribed")
+        return self
 
-class ReportListResponse(ApiModel):
+
+class AttachmentListResponse(ApiModel):
     """Safe metadata for reports retained under one application session."""
 
-    files: tuple[ReportUploadResponse, ...] = ()
+    files: tuple[AttachmentUploadResponse, ...] = ()
 
 
-class PageReportLocator(ApiModel):
-    """One one-indexed PDF page supporting an analysis claim."""
+class PageLocator(ApiModel):
+    """One one-indexed PDF page that a claim about an attachment points to."""
 
     kind: Literal["page"] = "page"
     page_number: int = Field(ge=1)
 
 
-class SectionReportLocator(ApiModel):
-    """One named text or Markdown section supporting an analysis claim."""
+class SectionLocator(ApiModel):
+    """One named text or Markdown section that a claim about an attachment points to."""
 
     kind: Literal["section"] = "section"
     section: NonEmptyString
 
 
-ReportLocator = Annotated[
-    PageReportLocator | SectionReportLocator,
+AttachmentLocator = Annotated[
+    PageLocator | SectionLocator,
     Field(discriminator="kind"),
 ]
 
 
-class ReportReference(ApiModel):
+class AttachmentReference(ApiModel):
     """A source reference into an uploaded report, separate from RAG citations."""
 
     file_id: UUID
-    locator: ReportLocator
-    excerpt: ReportExcerptString
+    locator: AttachmentLocator
+    excerpt: ExcerptString
+
+
+class RuleOutcome(StrEnum):
+    """How an attachment measures against one retrieved policy rule."""
+
+    MET = "met"
+    NOT_MET = "not_met"
+    CANNOT_TELL = "cannot_tell"
+
+
+class RuleResult(ApiModel):
+    """A review specialist's judgement of one retrieved rule.
+
+    ``rule`` is the chunk ID of the retrieved passage that states the rule.
+    """
+
+    rule: NonEmptyString
+    outcome: RuleOutcome
+    evidence: AttachmentReference | None = None
 
 
 class ExecutionAgent(StrEnum):
@@ -372,7 +445,8 @@ class ExecutionAgent(StrEnum):
 
     COORDINATOR = "coordinator"
     RAG = "rag"
-    ANALYSIS = "analysis"
+    MC_REVIEW = "mc_review"
+    EXPENSE_REVIEW = "expense_review"
 
 
 class ExecutionAction(StrEnum):
@@ -382,7 +456,8 @@ class ExecutionAction(StrEnum):
     ANSWER = "answer"
     CLARIFY = "clarify"
     ROUTE_RAG = "route_rag"
-    ROUTE_ANALYSIS = "route_analysis"
+    ROUTE_MC_REVIEW = "route_mc_review"
+    ROUTE_EXPENSE_REVIEW = "route_expense_review"
     SEARCH = "search"
     INSPECT_CONTENT = "inspect_content"
     RETURN_RESPONSE = "return_response"
@@ -441,7 +516,7 @@ class AgentTurnResult(ApiModel):
     validation_findings: tuple[ValidationFinding, ...] = ()
     model_actions: tuple[AgentAction, ...] = ()
     execution_steps: tuple[ExecutionStep, ...] = ()
-    report_references: tuple[ReportReference, ...] = ()
+    rule_results: tuple[RuleResult, ...] = ()
     termination_reason: TerminationReason
     model_calls: int = Field(ge=0)
     searches: int = Field(ge=0)
@@ -451,6 +526,8 @@ class AgentTurnResult(ApiModel):
         """Keep status, evidence, citations, and counters internally consistent."""
         if self.searches > self.model_calls:
             raise ValueError("searches cannot exceed model_calls")
+        if self.rule_results and self.status is not AgentTurnStatus.ANSWERED:
+            raise ValueError("rule_results are only allowed on answered results")
         if tuple(step.sequence for step in self.execution_steps) != tuple(
             range(1, len(self.execution_steps) + 1)
         ):
@@ -508,7 +585,9 @@ class SessionMessageRequest(ApiModel):
     """One bounded user message submitted to an existing session."""
 
     message: UserMessageString
-    file_ids: tuple[UUID, ...] = Field(default=(), max_length=10)
+    file_ids: tuple[UUID, ...] = Field(
+        default=(), max_length=MAX_ATTACHMENTS_PER_MESSAGE
+    )
 
     @model_validator(mode="after")
     def validate_unique_file_ids(self) -> Self:

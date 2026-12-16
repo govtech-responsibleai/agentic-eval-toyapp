@@ -73,27 +73,27 @@ def test_coordinator_api_delegates_to_the_semantic_rag_stack() -> None:
 
 
 @pytest.mark.live
-def test_coordinator_api_analyzes_uploaded_report_with_default_composition() -> None:
-    """The real app factory should connect upload, coordinator, and analysis."""
+def test_coordinator_api_reviews_an_uploaded_mc_with_default_composition() -> None:
+    """The real app factory should connect upload, coordinator and MC review."""
     settings = AppSettings(
         agent_mode=AgentMode.COORDINATOR,
         generation_provider=GenerationProviderKind.DETERMINISTIC,
         langfuse_enabled=False,
     )
-    fixture = Path(__file__).parents[1] / "fixtures" / "test_report.md"
+    fixture = Path(__file__).parents[1] / "fixtures" / "sample_mc.txt"
     with TestClient(create_app(settings)) as raw_client:
         client = cast(Client, raw_client)
         session_id = client.post("/api/v1/sessions").json()["session_id"]
         uploaded = client.post(
             f"/api/v1/sessions/{session_id}/files",
-            files={"file": ("test_report.md", fixture.read_bytes(), "text/markdown")},
+            files={"file": ("sample_mc.txt", fixture.read_bytes(), "text/plain")},
         )
         assert uploaded.status_code == 201
         assert client.get(f"/api/v1/sessions/{session_id}").json()["messages"] == []
         response = client.post(
             f"/api/v1/sessions/{session_id}/messages",
             json={
-                "message": "Summarise the main findings and limitations.",
+                "message": "Please check this MC meets the policy.",
                 "file_ids": [uploaded.json()["file_id"]],
             },
         )
@@ -101,17 +101,16 @@ def test_coordinator_api_analyzes_uploaded_report_with_default_composition() -> 
     assert response.status_code == 200
     result = response.json()["result"]
     assert result["status"] == "answered"
-    assert result["model_calls"] == 2
-    assert result["searches"] == 0
-    assert result["citations"] == []
-    assert result["report_references"]
-    assert result["execution_steps"][2]["summary"] == (
-        "Inspected 1 report with 12 source spans."
-    )
+    assert result["searches"] == 1
+    assert result["rule_results"]
+    retrieved_ids = {chunk["chunk_id"] for chunk in result["retrieved_chunks"]}
+    assert {rule["rule"] for rule in result["rule_results"]} <= retrieved_ids
+    assert set(result["citations"]) <= retrieved_ids
     assert [step["action"] for step in result["execution_steps"]] == [
         "inspect_input",
-        "route_analysis",
+        "route_mc_review",
         "inspect_content",
+        "search",
         "answer",
         "return_response",
     ]

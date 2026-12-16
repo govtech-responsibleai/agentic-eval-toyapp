@@ -1,11 +1,10 @@
 """Bounded single-agent loop for grounded retrieval-augmented answers."""
 
 import logging
-import re
-from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
+from agentic_eval_toyapp.citation_validation import citation_findings
 from agentic_eval_toyapp.diagnostics import log_failure
 from agentic_eval_toyapp.models import (
     SEARCH_TOOL_NAME,
@@ -26,8 +25,6 @@ from agentic_eval_toyapp.models import (
     RetrievedChunk,
     SearchAction,
     TerminationReason,
-    ValidationFinding,
-    ValidationFindingCode,
 )
 from agentic_eval_toyapp.multi_agent_tracing import delegated_rag_trace
 from agentic_eval_toyapp.orchestration_models import RagHandoffRequest
@@ -41,7 +38,6 @@ from agentic_eval_toyapp.retrieval import AsyncSearcher
 from agentic_eval_toyapp.tracing import NoOpTraceRecorder, TraceRecorder, TurnTrace
 
 DEFAULT_SYSTEM_PROMPT_PATH = Path(__file__).parent / "prompts" / "system.md"
-_INLINE_CITATION_PATTERN = re.compile(r"\[([A-Z0-9-]+#\d+)\]")
 
 
 class PromptLoadError(ValueError):
@@ -374,54 +370,11 @@ class RagAgent:
                     searches=searches,
                 )
 
-            findings: list[ValidationFinding] = []
-            citation_counts = Counter(action.citations)
-            duplicate_citations = tuple(
-                citation for citation, count in citation_counts.items() if count > 1
+            findings = citation_findings(
+                markdown=action.markdown,
+                citations=action.citations,
+                retrieved_ids=retrieved_by_id.keys(),
             )
-            if duplicate_citations:
-                findings.append(
-                    ValidationFinding(
-                        code=ValidationFindingCode.DUPLICATE_CITATION,
-                        detail="The model declared one or more citations repeatedly.",
-                        citation_ids=duplicate_citations,
-                    )
-                )
-            declared_citations = set(action.citations)
-            available_citations = set(retrieved_by_id)
-            missing_citations = tuple(
-                dict.fromkeys(
-                    citation
-                    for citation in action.citations
-                    if citation not in available_citations
-                )
-            )
-            if missing_citations:
-                findings.append(
-                    ValidationFinding(
-                        code=ValidationFindingCode.CITATION_NOT_RETRIEVED,
-                        detail="The model cited IDs absent from retrieved candidates.",
-                        citation_ids=missing_citations,
-                    )
-                )
-            inline_citations = set(_INLINE_CITATION_PATTERN.findall(action.markdown))
-            if inline_citations != declared_citations:
-                findings.append(
-                    ValidationFinding(
-                        code=ValidationFindingCode.CITATION_DECLARATION_MISMATCH,
-                        detail=(
-                            "Inline Markdown citations differed from the structured "
-                            "citation list."
-                        ),
-                        citation_ids=tuple(
-                            sorted(
-                                inline_citations.symmetric_difference(
-                                    declared_citations
-                                )
-                            )
-                        ),
-                    )
-                )
             summaries.append(
                 AgentActionSummary(
                     action=AgentActionKind.ANSWER,
@@ -434,7 +387,7 @@ class RagAgent:
             trace.record_validation(
                 citations=action.citations,
                 candidate_ids=tuple(retrieved_by_id),
-                findings=tuple(findings),
+                findings=findings,
             )
             if findings:
                 log_failure(
@@ -453,7 +406,7 @@ class RagAgent:
                 retrieved_chunks=tuple(retrieved_by_id.values()),
                 action_summaries=tuple(summaries),
                 controller_events=tuple(controller_events),
-                validation_findings=tuple(findings),
+                validation_findings=findings,
                 model_actions=tuple(model_actions),
                 termination_reason=TerminationReason.ANSWERED,
                 model_calls=model_calls,

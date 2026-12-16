@@ -13,7 +13,7 @@ Verification date: 28 October 2026
 - Runtime identity: UID 999, GID 999
 - Port: 8000, with runtime `PORT` override support
 - Instance type: `b.small`
-- Session and report backend: in-memory
+- Session and file backend: in-memory
 - Staging URL: <https://staging--metis-agentic-eval-toyapp.app.tc1.airbase.sg>
 - Production URL: <https://metis-agentic-eval-toyapp.app.tc1.airbase.sg>
 
@@ -72,7 +72,7 @@ serialization, browser assets, session URLs, and Langfuse export. It did not
 establish a performance or availability service-level objective.
 
 Airbase deploys only the application image, not the Redis service in
-`compose.yaml`. Sessions, uploaded files, metadata, and extracted report text
+`compose.yaml`. Sessions, uploaded files, metadata, and extracted file text
 therefore use process memory and are lost when the instance restarts or is
 replaced. Their total is bounded by `TOYAPP_SESSION_MEMORY_BUDGET_BYTES`; under
 a spike the longest-idle sessions are evicted rather than the container

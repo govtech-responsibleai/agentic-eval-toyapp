@@ -11,10 +11,10 @@ import pytest
 
 from agentic_eval_toyapp.models import (
     AgentTurnResult,
+    AttachmentMediaType,
+    AttachmentUploadResponse,
     ConversationMessage,
     ConversationRole,
-    ReportMediaType,
-    ReportUploadResponse,
     SessionResponse,
 )
 from agentic_eval_toyapp.reports import ProcessedReport, StoredReport
@@ -98,12 +98,12 @@ class _StubReportStore:
 
     async def add(
         self, session_id: UUID, report: ProcessedReport
-    ) -> ReportUploadResponse:
+    ) -> AttachmentUploadResponse:
         raise NotImplementedError
 
     async def list_for_session(
         self, session_id: UUID
-    ) -> tuple[ReportUploadResponse, ...]:
+    ) -> tuple[AttachmentUploadResponse, ...]:
         return tuple(r.metadata for r in self._reports.get(session_id, []))
 
     async def delete(self, session_id: UUID, file_id: UUID) -> None:
@@ -134,10 +134,10 @@ def _make_text_report(
     fid = file_id or uuid4()
     digest = hashlib.sha256(content).hexdigest()
     return StoredReport(
-        metadata=ReportUploadResponse(
+        metadata=AttachmentUploadResponse(
             file_id=fid,
             filename=filename,
-            media_type=ReportMediaType.TEXT,
+            media_type=AttachmentMediaType.TEXT,
             byte_size=len(content),
             extracted_text_length=len(content.decode("utf-8")),
             sha256=digest,
